@@ -56,9 +56,9 @@ html[data-theme=dark] .tabs a.active{color:#7bd2c2;border-bottom-color:#7bd2c2}
 .sections dt{width:90px;color:var(--muted)}.sections dd{margin:0;font-weight:600}
 .sections .dialog-form{margin:0;max-width:360px}
 .themes{display:flex;gap:16px}
-.themes label{position:relative;gap:8px;cursor:pointer}
+.themes label{position:relative;flex:0 1 132px;min-width:0;gap:8px;cursor:pointer}
 .themes input{position:absolute;opacity:0}
-.theme-preview{display:flex;gap:8px;width:132px;height:80px;border-radius:8px;overflow:hidden;border:1px solid var(--line);background:#f4f7f6}
+.theme-preview{display:flex;gap:8px;height:80px;border-radius:8px;overflow:hidden;border:1px solid var(--line);background:#f4f7f6}
 .theme-preview i{width:30px;background:#0f2a36}.theme-preview b{flex:1;margin:12px 10px 12px 2px;border-radius:4px;background:#fff;border:1px solid #dce5e4}
 .theme-preview.dark{background:#101c22}.theme-preview.dark b{background:#1e3036;border-color:#3b5054}
 .themes input:checked+.theme-preview{outline:2px solid #21a298;outline-offset:2px}
@@ -78,6 +78,10 @@ label.check{flex-direction:row;align-items:flex-start;font-weight:400}.dialog-fo
   .appnav nav a{white-space:nowrap;margin:0}
   .appnav-user{position:absolute;top:8px;right:8px;border:0}
   .appnav-user .who{display:none}
+}
+@media(max-width:640px){
+  .appnav nav{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2px;padding:6px;overflow:visible}
+  .appnav nav a{flex-direction:column;justify-content:center;gap:4px;min-height:52px;padding:6px 0;font-size:12px}
 }
 
 
@@ -109,3 +113,29 @@ html[data-theme=dark] td:first-child{color:#8fd6ca}
 .stacked strong,.stacked span{overflow:hidden;text-overflow:ellipsis}
 html[data-theme=dark] .sort-date span{color:#8fd6ca}
 form .button:disabled,form .icon-button:disabled{opacity:.55;cursor:default}
+
+/* Phones and small tablets: each list row is a card, so nothing scrolls sideways */
+@media(max-width:900px){
+  .register{padding:16px}
+  .register .tablewrap{overflow:visible}
+  .register table,.register thead,.register tbody{display:block;min-width:0;border:0}
+  .register thead tr{display:block}
+  .register th{display:none}
+  .register th.sortable{display:block;padding:0 0 10px;border:0;background:none}
+  .register .sort-date{min-height:44px}
+  .register tbody tr{position:relative;display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px 16px;height:auto;margin-bottom:10px;padding:12px;border:1px solid var(--line);border-radius:8px}
+  .register .tablewrap td{max-width:none;padding:0;border:0;overflow:visible;white-space:normal;overflow-wrap:anywhere}
+  .register .tablewrap td::before{content:attr(data-label);display:block;color:var(--muted);font-size:11px;font-weight:400}
+  .register .tablewrap td:first-child:not(.stacked){color:inherit;font-weight:400}
+  .register .tablewrap td.stacked:nth-child(-n+2){order:-1;grid-column:1/-1;display:flex;flex-direction:column;justify-content:center;min-height:44px;padding-right:140px;font-size:14px}
+  .register .tablewrap td.stacked:nth-child(-n+2)::before,.register .tablewrap td.actions::before{content:none}
+  .register .tablewrap td.actions{position:absolute;top:12px;right:4px;display:flex;align-items:center;min-height:44px;padding-right:8px}
+  .register .tablewrap tr:not(:has(.actions)) td.stacked{min-height:0;padding-right:0}
+  .register td .badge{display:inline-block;margin-top:2px;padding:2px 9px}
+  .register .row-actions{gap:0;margin-right:-8px}
+  .register .icon-button{width:44px;height:44px}
+  .register .toolbar{width:100%}
+  .register .toolbar input,.register .toolbar form{width:100%;font-size:16px}
+  .register .toolbar select{flex:1 1 130px;max-width:none;font-size:16px}
+  .register .toolbar .button{flex:1;text-align:center}
+}

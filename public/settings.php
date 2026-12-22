@@ -198,7 +198,7 @@ function rowData(string $created, int $id, string ...$text): string {
             <td class="stacked"><strong><?= $name ?></strong><span><?= esc($account['username']) ?></span></td>
             <td><?= esc($role) ?></td>
             <td><span class="badge <?= ['Active' => 'green', 'Pending' => 'amber', 'Deactivated' => 'grey'][$status] ?>"><?= $status ?></span><?php if ($account['reset_requested']): ?> <span class="badge amber">Reset requested</span><?php endif; ?></td>
-            <td><?php if ($self): ?><span class="muted">This is you</span><?php else: ?><div class="row-actions">
+            <td class="actions"><?php if ($self): ?><span class="muted">This is you</span><?php else: ?><div class="row-actions">
               <button type="button" class="icon-button" data-dialog="role-dialog" data-id="<?= $id ?>" data-name="<?= $name ?>" data-role="<?= esc($account['role']) ?>" data-role-name="<?= esc($role) ?>" data-tip="Change role" aria-label="Change role: <?= $name ?>"><?= navIcon('role') ?></button>
               <button type="button" class="icon-button" data-dialog="reset-dialog" data-id="<?= $id ?>" data-name="<?= $name ?>" data-tip="Reset password" aria-label="Reset password: <?= $name ?>"><?= navIcon('licenses') ?></button>
               <?php $next = $account['active'] ? ['deactivate', 'Deactivate', ' delete'] : ['activate', $account['disabled_at'] ? 'Reactivate' : 'Activate', '']; ?>
@@ -215,7 +215,7 @@ function rowData(string $created, int $id, string ...$text): string {
             <td class="stacked"><strong><?= esc($name) ?></strong><span><?= esc($ref !== '' ? $ref : '—') ?></span></td>
             <td><?= esc(ucfirst($item['kind'])) ?></td>
             <td><?= philippineTime($item['deleted_at']) ?></td>
-            <td><div class="row-actions"><form method="post" action="index.php"><input type="hidden" name="csrf" value="<?= esc($_SESSION['csrf']) ?>"><input type="hidden" name="kind" value="<?= esc($item['kind']) ?>"><input type="hidden" name="id" value="<?= (int)$item['id'] ?>"><input type="hidden" name="action" value="restore"><button class="icon-button" data-tip="Restore" aria-label="Restore: <?= esc($name) ?>"><?= navIcon('restore') ?></button></form></div></td>
+            <td class="actions"><div class="row-actions"><form method="post" action="index.php"><input type="hidden" name="csrf" value="<?= esc($_SESSION['csrf']) ?>"><input type="hidden" name="kind" value="<?= esc($item['kind']) ?>"><input type="hidden" name="id" value="<?= (int)$item['id'] ?>"><input type="hidden" name="action" value="restore"><button class="icon-button" data-tip="Restore" aria-label="Restore: <?= esc($name) ?>"><?= navIcon('restore') ?></button></form></div></td>
           </tr>
         <?php endforeach; ?>
         </tbody>

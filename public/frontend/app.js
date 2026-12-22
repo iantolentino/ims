@@ -2,6 +2,9 @@ const search = document.querySelector('#search');
 const filter = document.querySelector('#filter');
 const locationFilter = document.querySelector('#location-filter');
 const rows = [...document.querySelectorAll('tbody tr')];
+// On phones each row becomes a card, and every value shows its column name.
+const columnNames = [...document.querySelectorAll('thead th')].map(th => th.textContent.replace(/[↓↑]/g, '').trim());
+rows.forEach(row => [...row.cells].forEach((cell, i) => { cell.dataset.label = columnNames[i]; }));
 let rowsPerPage = 10;
 const previous = document.querySelector('#prev-page');
 const next = document.querySelector('#next-page');
