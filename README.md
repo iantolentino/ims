@@ -15,7 +15,7 @@ A PHP and MySQL/MariaDB application for tracking company assets, supplies, and l
 - **Several records at once:** tick the boxes to assign, return, transfer, audit, receive, issue, count, renew, export or delete. Changes are limited to 200 records at a time, and if one is refused none are saved. Records the activity does not fit, such as returning an asset that is already in storage, are skipped and counted.
 - **Search or scan:** type or scan a tag at the top of any page to open that record. Tags are shown as Code 39 barcodes.
 - **Accounts:** local sign-in, registration requests, administrator account creation and activation, password-reset requests, and three roles:
-  - **Super administrator:** everything, including accounts, activity history, reports and the security log.
+  - **Super administrator:** everything, including accounts, the company logo, activity history, reports and the security log. These are all under Settings.
   - **Admin (managers):** view, add, edit, export, delete and restore records, and manage the shared lists.
   - **Support:** view, add, edit and export records.
 
@@ -25,7 +25,7 @@ Recording an activity also updates the record: **Assign** sets the employee and 
 
 - PHP 8.4 with the `pdo_mysql` and `mbstring` extensions enabled. PHP 8.2 also works, but its security updates end on 31 December 2026.
 - MariaDB 10.4 or newer, or MySQL 8.0.16 or newer. XAMPP includes MariaDB. Only MariaDB 10.4 has been tested.
-- Writable `backups/` and `logs/` directories.
+- Writable `backups/`, `logs/` and `uploads/` directories.
 - A modern web browser with JavaScript enabled.
 
 Verify your PHP installation in PowerShell:
@@ -105,13 +105,14 @@ authentication/    Session and permission checks
 database/          Database connection, setup command and numbered migrations
 tests/             Automated tests
 backups/           Daily database copies (not in Git)
+uploads/           The company logo, if you changed it (not in Git, and not in the backups)
 ```
 
 The app saves the whole database to `backups/` on the first signed-in page of each day and keeps the newest 14. Run `php backend/backup.php` to save one now. To restore, create an empty database, name it in `config.php`, and run `php backend/backup.php --restore backups/daily-2026-01-31.sql`. Copy backups to another device too: these are on the same disk. Security log entries are kept for one year.
 
 ## Current limitations and deployment
 
-This is an experimental prototype. It does not yet provide email-based password reset, two-step sign-in, import, file uploads, or off-site backups. Record history shows who made each change, and **Settings → Security log** lists sign-ins, account changes and exports. Error details are written to `logs/app.log`. Costs are visible to all signed-in users.
+This is an experimental prototype. It does not yet provide email-based password reset, two-step sign-in, import, file attachments, or off-site backups. Record history shows who made each change, and **Settings → Security log** lists sign-ins, account changes and exports. Error details are written to `logs/app.log`. Costs are visible to all signed-in users.
 
 Always point the web server at `public/`, never at the project folder, or the database password, backups and Git history can be downloaded. PHP's built-in server ignores the supplied `.htaccess` files. Bind the local server to `127.0.0.1`, do not expose it to a network, and do not enter sensitive information.
 

@@ -2,8 +2,9 @@
 require __DIR__.'/../authentication/guard.php';
 require_once __DIR__.'/../backend/lists.php';
 require_once __DIR__.'/../frontend/parts.php';
+require_once __DIR__.'/../backend/logo.php';
 $tabs = ['account' => 'My account'];
-$restricted = ['lists' => ['Lists', 'manage_lists'], 'accounts' => ['Accounts', 'manage_accounts'], 'deleted' => ['Deleted records', 'delete_records'], 'log' => ['Security log', 'view_logs']];
+$restricted = ['lists' => ['Lists', 'manage_lists'], 'accounts' => ['Accounts', 'manage_accounts'], 'deleted' => ['Deleted records', 'delete_records'], 'logo' => ['Logo', 'change_logo'], 'activity' => ['Activity', 'view_logs'], 'log' => ['Security log', 'view_logs']];
 foreach ($restricted as $key => [$label, $permission]) if (can($user, $permission)) $tabs[$key] = $label;
 $tab = $_GET['tab'] ?? 'account';
 if (is_string($tab) && isset($restricted[$tab]) && !isset($tabs[$tab])) { http_response_code(403); exit('You do not have access to this page.'); }
@@ -34,6 +35,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'account') try {
     session_regenerate_id(true);
     $_SESSION['session_version'] = (int)$user['session_version'] + 1; // stay signed in here, sign out everywhere else
     $message = 'Password changed. Any other devices were signed out.';
+} catch (Throwable $e) {
+    $error = userMessage($e);
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'logo') try {
+    // PHP drops the whole form when it is over the server's limit.
+    if (!$_POST && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) throw new Exception('The image is too large. Use one up to 1 MB.');
+    checkCsrf();
+    if (($_POST['action'] ?? '') === 'original') useOriginalLogo(); else saveLogo($_FILES['logo'] ?? null);
+    $message = 'Logo changed.';
 } catch (Throwable $e) {
     $error = userMessage($e);
 }
@@ -144,7 +155,7 @@ if ($tab === 'log') {
 }
 $active = 'settings';
 $todoCount = count(jobs(allRecords($db)));
-$isList = $tab !== 'account';
+$isList = !in_array($tab, ['account', 'logo', 'activity'], true);
 $failedCreate = $error !== '' && ($_POST['action'] ?? '') === 'create';
 $typed = fn(string $key): string => $failedCreate && is_string($_POST[$key] ?? null) ? $_POST[$key] : '';
 function rowData(string $created, int $id, string ...$text): string {
@@ -158,12 +169,13 @@ function rowData(string $created, int $id, string ...$text): string {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title><?= esc($tabs[$tab]) ?> | Settings | Inventory Management System</title>
 <script src="frontend/theme.js"></script>
+<link rel="icon" type="image/png" href="frontend/favicon.png">
 <link rel="stylesheet" href="frontend/style.css">
 </head>
 <body>
 <?php require __DIR__.'/../frontend/shell.php'; ?>
 <main id="main" class="page-settings">
-  <header class="pagehead"><h1>Settings</h1></header>
+  <header class="pagehead"><h1>Settings</h1><button type="button" class="button plain" data-dialog="logout-dialog">Log Out</button></header>
   <nav class="tabs" aria-label="Settings sections">
     <?php foreach ($tabs as $key => $label): ?>
       <a href="settings.php?tab=<?= $key ?>"<?= $tab === $key ? ' aria-current="page"' : '' ?>><?= $label ?></a>
@@ -172,7 +184,25 @@ function rowData(string $created, int $id, string ...$text): string {
   <?php if ($error): ?><div class="notice error" role="alert"><?= esc($error) ?></div><?php endif; ?>
   <?php if ($message): ?><div class="notice" role="status"><?= esc($message) ?></div><?php endif; ?>
 
-  <?php if (!$isList): ?>
+  <?php if ($tab === 'activity'): $text = fn(string $key): string => typedText($_GET, $key); require __DIR__.'/../frontend/pages/activity.php'; ?>
+
+  <?php elseif ($tab === 'logo'): ?>
+    <div class="panel sections">
+      <section>
+        <div><h2>Company logo</h2><p class="muted">Shown in the side bar and on the sign-in page, for everyone. Use a wide PNG, JPG or WebP image up to 1 MB.</p></div>
+        <div class="stack">
+          <div class="logo-now"><?= logoImage() ?></div>
+          <form method="post" enctype="multipart/form-data" class="dialog-form">
+            <?= csrfField() ?><input type="hidden" name="action" value="logo">
+            <label class="field">New image<input type="file" name="logo" accept="<?= implode(',', LOGO_TYPES) ?>" required></label>
+            <div><button class="button primary">Save logo</button></div>
+          </form>
+          <?php if (is_file(LOGO_FILE)): ?><form method="post" data-confirm="Go back to the original Strata Staff logo? The uploaded image will be removed." data-confirm-button="Use original"><?= csrfField() ?><input type="hidden" name="action" value="original"><button class="button secondary">Use original logo</button></form><?php endif; ?>
+        </div>
+      </section>
+    </div>
+
+  <?php elseif (!$isList): ?>
     <div class="panel sections">
       <section>
         <div><h2>Profile</h2><p class="muted">Your role is set by a super administrator.</p></div>
@@ -344,6 +374,14 @@ function rowData(string $created, int $id, string ...$text): string {
     </dialog>
   <?php endif; ?>
 </main>
+<dialog id="logout-dialog" aria-labelledby="logout-title">
+  <form method="post" action="authentication/logout.php" class="dialog-form">
+    <h2 id="logout-title">Log out?</h2>
+    <p class="muted">You will need your password to sign in again.</p>
+    <?= csrfField() ?>
+    <div class="dialog-actions"><button type="button" class="button secondary" data-close>Cancel</button><button class="button primary">Log Out</button></div>
+  </form>
+</dialog>
 <script src="frontend/app.js"></script>
 </body>
 </html>

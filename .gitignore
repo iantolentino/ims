@@ -8,4 +8,6 @@ out/
 database/*.sqlite*
 backups/*
 !backups/.htaccess
+uploads/*
+!uploads/.htaccess
 config.php

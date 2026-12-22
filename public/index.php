@@ -2,10 +2,11 @@
 // Every page except sign-in and Settings. Saves what was sent, loads the records, then shows one page from frontend/pages.
 require __DIR__ . '/../authentication/guard.php';
 require_once __DIR__ . '/../frontend/parts.php';
+require_once __DIR__ . '/../backend/logo.php';
 $db = db();
 $text = fn(string $key): string => typedText($_GET, $key);
 $page = $text('page');
-if (!in_array($page, ['dashboard', 'todo', 'activity', 'find', ...array_keys(FIELDS)], true)) $page = 'dashboard';
+if (!in_array($page, ['dashboard', 'todo', 'find', ...array_keys(FIELDS)], true)) $page = 'dashboard';
 $kind = isset(FIELDS[$page]) ? $page : null;
 $posted = fn(string $key): string => typedText($_POST, $key);
 
@@ -59,8 +60,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') try {
     if ($posted('action') === 'restore') { $_SESSION['flash_error'] = $error; header('Location: settings.php?tab=deleted'); exit; }
 }
 
-if ($page === 'activity' && !can($user, 'view_logs')) { http_response_code(403); exit('Super administrator access required.'); }
-
 $records = allRecords($db);
 if ($page === 'find') {
     $query = $text('q');
@@ -84,7 +83,7 @@ if ($kind) {
 }
 $isForm = $kind && ($edit || isset($_GET['new']));
 $file = $isForm ? 'form' : ($kind ? 'list' : ($page === 'dashboard' ? ($text('tab') === 'locations' ? 'locations' : 'overview') : $page));
-$title = $kind ? PAGE_TITLES[$kind] : ['dashboard' => 'Overview', 'todo' => 'To do', 'activity' => 'Activity'][$page];
+$title = $kind ? PAGE_TITLES[$kind] : ['dashboard' => 'Overview', 'todo' => 'To do'][$page];
 $active = $page === 'todo' ? 'dashboard' : $page; // To do is a tab of the Overview
 $flash = $_SESSION['flash'] ?? '';
 unset($_SESSION['flash']);
@@ -98,6 +97,7 @@ $refused = $error !== '' && in_array($posted('action'), ['event', 'bulk'], true)
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title><?= $title ?> | Inventory Management System</title>
 <script src="frontend/theme.js"></script>
+<link rel="icon" type="image/png" href="frontend/favicon.png">
 <link rel="stylesheet" href="frontend/style.css">
 </head>
 <body>

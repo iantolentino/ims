@@ -1,5 +1,6 @@
 <?php
 require __DIR__.'/../../authentication/common.php';
+require __DIR__.'/../../backend/logo.php';
 $db=db();$setup=(int)$db->query('SELECT COUNT(*) FROM accounts')->fetchColumn()===0;$mode=$_GET['mode']??'login';$error='';$message='';
 if(!empty($_SESSION['timed_out'])){$message='You were signed out after 30 minutes without activity.';unset($_SESSION['timed_out']);}
 if($setup && !isLocalRequest()){http_response_code(403);exit('First-time setup is only available from the server computer.');}
@@ -18,13 +19,14 @@ if($action==='forgot'){if($username!==''){$q=$db->prepare('UPDATE accounts SET r
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Sign in | Inventory Management System</title>
+<link rel="icon" type="image/png" href="../frontend/favicon.png">
 <link rel="stylesheet" href="../frontend/auth.css">
 </head>
 <body>
 <?php require __DIR__.'/../../frontend/warehouse.php'; ?>
 <main>
   <section class="intro">
-    <img class="logo" src="../frontend/logo.png" alt="Strata Staff" width="957" height="186">
+    <?= logoImage('logo', '../') ?>
     <h1>Inventory Management System</h1>
     <p>Manage assets, supplies, and subscriptions in one workspace.</p>
     <ul class="tags"><li>Assets</li><li>Supplies</li><li>Licenses</li></ul>

@@ -38,23 +38,24 @@ button{cursor:pointer}
 .skip{position:fixed;top:8px;left:8px;z-index:20;padding:8px 12px;border-radius:var(--radius);background:var(--surface);transform:translateY(-64px)}
 .skip:focus{transform:none}
 
-/* Side menu and top bar */
-.side{position:fixed;inset:0 auto 0 0;width:var(--side);padding:12px 8px;overflow:auto;background:var(--frame);color:#fff}
-.side a{display:flex;align-items:center;gap:10px;min-height:40px;margin-bottom:2px;padding:0 12px;border-radius:var(--radius);color:#fff}
-.side a:not(.brand):hover{background:var(--frame-deep);text-decoration:none}
-.side a[aria-current]{background:#fff;color:#00544e;font-weight:600}
+/* Side bar and top bar */
+.side{position:fixed;inset:0 auto 0 0;width:var(--side);overflow:auto;background:var(--frame);color:#fff}
+.side nav{padding:8px}
+.side nav a{display:flex;align-items:center;gap:10px;min-height:40px;margin-bottom:2px;padding:0 12px;border-radius:var(--radius);color:#fff}
+.side nav a:hover,.who:hover{background:var(--frame-deep);text-decoration:none}
+.side nav a[aria-current]{background:#fff;color:#00544e;font-weight:600}
 .side a:focus-visible{outline-color:#fff;outline-offset:-2px}
 .side a[aria-current]:focus-visible{outline-color:#00544e}
 .side .n{margin-left:auto;white-space:nowrap}
-.brand{margin-bottom:12px!important;font-size:16px;font-weight:600}
-.brand:hover{text-decoration:none}
-.brand img{padding:2px;border-radius:4px;background:#fff}
+/* The logo is blue and dark green, so it stays on white in both themes. */
+.brand{display:grid;place-items:center;height:var(--top);padding:8px 14px;background:#fff}
+.side .brand:focus-visible{outline-color:#00544e}
+.brand img,.logo-now img{display:block;max-width:100%;max-height:40px}
 .top{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:16px;height:var(--top);margin-left:var(--side);padding:0 20px;background:var(--surface);border-bottom:1px solid var(--line)}
 .find{flex:1;max-width:360px}
-.who{display:flex;align-items:center;gap:4px}
-.who a{display:flex;align-items:center;gap:8px;padding:4px 8px;border-radius:var(--radius);color:var(--ink)}
-.who a:hover{background:var(--hover);text-decoration:none}
-.who strong{display:block;font-weight:600;line-height:16px;white-space:nowrap}
+.who{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid #ffffff26;color:#fff}
+.who strong,.who small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#fff}
+.who strong{font-weight:600}
 .avatar{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:50%;background:var(--accent-soft);color:var(--link);font-size:12px;font-weight:600}
 main{margin-left:var(--side);padding:20px}
 .pagehead{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:16px}
@@ -289,6 +290,8 @@ html[data-theme=dark] .toast{background:#e3eaee;color:#11181c}
 .sections dl div{display:flex;gap:16px}
 .sections dt{width:96px;color:var(--muted)}
 .sections .dialog-form{max-width:360px}
+.logo-now{display:grid;place-items:center;width:min(280px,100%);min-height:80px;padding:16px;border:1px solid var(--line);border-radius:var(--radius);background:#fff}
+.field input[type=file]{height:auto;padding:6px}
 .themes{display:flex;gap:16px}
 .themes label{display:grid;gap:8px;width:132px;cursor:pointer}
 .themes input{position:absolute;opacity:0}
@@ -308,9 +311,11 @@ html[data-theme=dark] .toast{background:#e3eaee;color:#11181c}
   .listgrid{grid-template-columns:180px minmax(0,1fr);gap:16px}
 }
 @media(max-width:900px){
-  .side{position:static;display:flex;gap:2px;width:auto;padding:8px;overflow-x:auto;scrollbar-width:none}
-  .side a{flex:none;margin:0;min-height:44px}
-  .side .brand{margin:0!important}
+  .side{position:static;display:grid;grid-template-columns:auto minmax(0,1fr);width:auto}
+  .side nav{grid-column:1/-1;display:flex;gap:2px;overflow-x:auto;scrollbar-width:none}
+  .side nav a{flex:none;margin:0;min-height:44px}
+  .brand{width:184px}
+  .who{padding-block:8px;border:0}
   .side .n{margin-left:0}
   .top,main{margin-left:0}
   .top,main{padding-inline:16px}
@@ -347,7 +352,6 @@ html[data-theme=dark] .toast{background:#e3eaee;color:#11181c}
   .page-settings .records tr:has(.row-actions>:nth-child(3)) .stacked{padding-right:184px}
 }
 @media(max-width:560px){
-  .who a>span:last-child{display:none}
   .strip{grid-template-columns:1fr 1fr}
   .strip a:last-child{grid-column:1/-1}
   .chip{min-height:36px}

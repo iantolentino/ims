@@ -62,13 +62,21 @@ class Browser {
     public int $status = 0;
     public string $location = '';
 
-    public function send(string $path, ?array $form = null): string {
+    public function send(string $path, ?array $form = null, ?string $logo = null): string {
         global $address;
         $cookie = implode('; ', array_map(fn($k, $v) => "$k=$v", array_keys($this->cookies), $this->cookies));
+        $type = 'application/x-www-form-urlencoded';
+        $content = http_build_query($form ?? []);
+        if ($logo !== null) { // a form with a file is sent in parts
+            $type = 'multipart/form-data; boundary=part';
+            $content = '';
+            foreach ($form as $name => $value) $content .= "--part\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n$value\r\n";
+            $content .= "--part\r\nContent-Disposition: form-data; name=\"logo\"; filename=\"logo.png\"\r\nContent-Type: image/png\r\n\r\n$logo\r\n--part--\r\n";
+        }
         $body = @file_get_contents("http://$address/$path", false, stream_context_create(['http' => [
             'method' => $form === null ? 'GET' : 'POST', 'ignore_errors' => true, 'follow_location' => 0,
-            'header' => "Cookie: $cookie\r\nContent-Type: application/x-www-form-urlencoded",
-            'content' => http_build_query($form ?? []),
+            'header' => "Cookie: $cookie\r\nContent-Type: $type",
+            'content' => $content,
         ]]));
         $this->status = 0;
         $this->location = '';
@@ -372,7 +380,7 @@ check('search text is shown safely', !str_contains($helper->send('index.php?page
 $low = add($helper, 'supplies', ['sku' => 'T1', 'name' => 'Tape', 'location' => 'Main', 'quantity' => '1', 'reorder' => '5']);
 $page = "index.php?page=todo&group=Reorder&job=supplies-$low-Reorder";
 $tabs = $helper->send('index.php?page=todo');
-check('To do is a tab of the Overview, not in the side menu', preg_match('~<nav class="side".*?</nav>~s', $tabs, $m) && !str_contains($m[0], 'page=todo') && preg_match('~>\d+ to do<~', $m[0]) && preg_match('~<nav class="tabs".*?</nav>~s', $tabs, $m) && str_contains($m[0], 'page=todo" aria-current'));
+check('To do is a tab of the Overview, not in the side menu', preg_match('~<nav aria-label="Main".*?</nav>~s', $tabs, $m) && !str_contains($m[0], 'page=todo') && preg_match('~>\d+ to do<~', $m[0]) && preg_match('~<nav class="tabs".*?</nav>~s', $tabs, $m) && str_contains($m[0], 'page=todo" aria-current'));
 check('low stock is on the To do list', str_contains($helper->send($page), '1 left, reorder at 5'));
 $helper->send($page, ['amount' => '20', 'detail' => ''] + $helper->hidden($page, 'event'));
 check('finishing a job returns to the list without it', str_contains($helper->location, 'page=todo') && field('supplies', $low, 'quantity') === '21' && !str_contains($helper->send('index.php?page=todo&group=Reorder'), "supplies-$low-Reorder"));
@@ -468,12 +476,28 @@ $rows = array_map(fn($line) => str_getcsv($line, ',', '"', ''), explode("\n", tr
 check('export opens as a table and formulas are made safe', $rows[1][3] === "'=1+1" && $rows[1][18] === 'say "hi", C:\\');
 $today = (new DateTime('now', new DateTimeZone('Asia/Manila')))->format('Y-m-d');
 check('activity report downloads', str_contains($boss->send("backend/report.php?start=$today&end=$today"), 'Adjustment'));
-$pages = ['index.php', 'index.php?tab=locations', 'index.php?tab=locations&site=Main', 'index.php?page=todo', 'index.php?page=activity', 'index.php?page=activity&p=99', 'index.php?page=assets', "index.php?page=supplies&view=$ink", 'index.php?page=licenses&new=1', 'settings.php', 'settings.php?tab=account', 'settings.php?tab=accounts', 'settings.php?tab=lists', 'settings.php?tab=deleted', 'settings.php?tab=log'];
+$pages = ['index.php', 'index.php?tab=locations', 'index.php?tab=locations&site=Main', 'index.php?page=todo', 'index.php?page=assets', "index.php?page=supplies&view=$ink", 'index.php?page=licenses&new=1', 'settings.php', 'settings.php?tab=account', 'settings.php?tab=accounts', 'settings.php?tab=lists', 'settings.php?tab=deleted', 'settings.php?tab=logo', 'settings.php?tab=activity', 'settings.php?tab=activity&p=99', 'settings.php?tab=log'];
 foreach ($pages as $page) { $boss->send($page); check("opens $page", $boss->status === 200); }
 $overview = $boss->send('index.php');
 check('overview counts every list', array_map(intval(...), preg_match_all('~<small>(?:Assets|Licenses|Units in stock)</small><strong>([\d,]+)</strong>~', $overview, $m) ? str_replace(',', '', $m[1]) : []) === array_map(fn($sql) => (int)value($sql), ['SELECT SUM(quantity) FROM supply_stocks WHERE deleted_at IS NULL', 'SELECT COUNT(*) FROM assets WHERE deleted_at IS NULL', 'SELECT COUNT(*) FROM licenses WHERE deleted_at IS NULL']));
-$manager->send('index.php?page=activity');
-check('activity is only for super administrators', $manager->status === 403 && str_contains($overview, 'page=activity') && !str_contains($manager->send('index.php'), 'page=activity'));
+$manager->send('settings.php?tab=activity');
+check('activity is only for super administrators', $manager->status === 403 && str_contains($boss->send('settings.php'), 'tab=activity') && !str_contains($manager->send('settings.php'), 'tab=activity'));
+check('Log Out is in Settings', str_contains($boss->send('settings.php?tab=log'), 'authentication/logout.php') && !str_contains($overview, 'authentication/logout.php'));
+$logo = 'settings.php?tab=logo';
+$picture = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
+$token = $boss->hidden($logo, 'logo');
+check('a logo that is not an image is refused', str_contains($boss->send($logo, $token, '<?php echo 1;'), 'Use a PNG, JPG or WebP') && str_contains($boss->send($logo, $token, '<svg xmlns="http://www.w3.org/2000/svg"/>'), 'Use a PNG, JPG or WebP') && !is_file("$copy/uploads/logo"));
+check('a logo over 1 MB is refused', str_contains($boss->send($logo, $token, $picture . str_repeat('x', 1100000)), 'too large') && !is_file("$copy/uploads/logo"));
+$manager->send($logo, $token, $picture);
+check('only a super administrator can change the logo', $manager->status === 403 && !is_file("$copy/uploads/logo"));
+$boss->send($logo, ['csrf' => 'wrong'] + $token, $picture);
+check('a logo form from another site is refused', !is_file("$copy/uploads/logo"));
+$boss->send($logo, $token, $picture);
+$anyone = new Browser;
+check('a new logo shows in the side bar and at sign-in', $anyone->send('logo.php') === $picture && str_contains($boss->send('index.php'), 'src="logo.php?v=') && str_contains($anyone->send($login), 'src="../logo.php?v='));
+$boss->send($logo, ['action' => 'original'] + $token);
+$anyone->send('logo.php');
+check('the original logo can be put back', $anyone->status === 404 && str_contains($boss->send('index.php'), 'src="frontend/logo.png"') && value("SELECT COUNT(*) FROM audit_log WHERE action LIKE 'Logo changed%'") === 2);
 check('an open record shows its ID and status once', substr_count(explode('</aside>', explode('<aside class="drawer"', $boss->send("index.php?page=assets&view=$asset"))[1])[0], '>A1<') === 1 && substr_count(explode('</aside>', explode('<aside class="drawer"', $boss->send("index.php?page=assets&view=$asset"))[1])[0], 'class="badge') === 1);
 check('a record that does not exist shows the list', str_contains($boss->send('index.php?page=assets&view=99999'), 'class="records"'));
 check('daily backup was made', count(glob("$copy/backups/daily-*.sql")) === 1);

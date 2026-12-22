@@ -34,7 +34,7 @@ function icon(string $name): string {
         'renew' => '<path d="M20 11a8 8 0 0 0-14-4L4 9M4 4v5h5M4 13a8 8 0 0 0 14 4l2-2M20 20v-5h-5"/>', 'note' => '<path d="M5 3h10l4 4v14H5zM9 10h6M9 14h6"/>', 'warranty' => '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM8.5 12l2.5 2.5 4.5-5"/>',
         'warn' => '<path d="M12 3l10 18H2zM12 10v5M12 18v.5"/>', 'pin' => '<path d="M12 21s7-6 7-12a7 7 0 0 0-14 0c0 6 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/>',
         'role' => '<circle cx="9" cy="8" r="4"/><path d="M2 20c0-4 3-6 7-6 1 0 2 .1 2.8.4M14 18l2.5 2.5L21 16"/>', 'merge' => '<path d="M6 4v4a4 4 0 0 0 4 4h8M6 20v-4a4 4 0 0 1 4-4M15 9l3 3-3 3"/>',
-        'power' => '<path d="M12 3v9M6.4 6.4a8 8 0 1 0 11.2 0"/>', 'logout' => '<path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M16 8l4 4-4 4M20 12H9"/>',
+        'power' => '<path d="M12 3v9M6.4 6.4a8 8 0 1 0 11.2 0"/>',
         'laptop' => '<rect x="4" y="5" width="16" height="10" rx="1"/><path d="M2 19h20l-2-4H4z"/>', 'printer' => '<path d="M7 9V3h10v6M7 17H4V9h16v8h-3M7 14h10v7H7z"/>',
         'network' => '<rect x="3" y="12" width="18" height="7" rx="1"/><path d="M7 15.5h.01M11 15.5h.01M8 8a6 6 0 0 1 8 0M12 12v-1"/>', 'phone' => '<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>', 'chair' => '<path d="M7 3h10v9H7zM5 12h14v3H5zM7 15v6M17 15v6"/>',
     ];

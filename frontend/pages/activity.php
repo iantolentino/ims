@@ -1,14 +1,14 @@
 <?php
-// Activity: everything recorded, newest first, with a CSV report. Super administrators only.
+// Settings, Activity: everything recorded, newest first, with a CSV report. Super administrators only.
 const EVENTS_SHOWN = 20;
 $total = (int)$db->query('SELECT COUNT(*) FROM events')->fetchColumn();
 $pages = max(1, (int)ceil($total / EVENTS_SHOWN));
 $at = min(max(1, (int)$text('p')), $pages);
 $events = loadEvents($db, 'ORDER BY e.id DESC LIMIT ' . EVENTS_SHOWN . ' OFFSET ' . ($at - 1) * EVENTS_SHOWN);
-$turn = fn(int $to, string $label, string $picture): string => $to < 1 || $to > $pages ? '<span class="icon-button" aria-hidden="true">' . icon($picture) . '</span>' : "<a class=\"icon-button\" href=\"index.php?page=activity&amp;p=$to\" aria-label=\"$label\">" . icon($picture) . '</a>';
+$turn = fn(int $to, string $label, string $picture): string => $to < 1 || $to > $pages ? '<span class="icon-button" aria-hidden="true">' . icon($picture) . '</span>' : "<a class=\"icon-button\" href=\"settings.php?tab=activity&amp;p=$to\" aria-label=\"$label\">" . icon($picture) . '</a>';
 ?>
-<header class="pagehead"><h1>Activity</h1><button type="button" class="button secondary" data-dialog="report-dialog"><?= icon('export') ?>Export</button></header>
 <section class="panel">
+  <div class="panelhead"><div><h2>Activity <span class="count"><?= number_format($total) ?></span></h2><p class="muted">Every change to assets, supplies and licenses.</p></div><button type="button" class="button secondary" data-dialog="report-dialog"><?= icon('export') ?>Export</button></div>
   <?= historyList($events, true) ?>
   <div class="pager"><span><?= number_format($total ? ($at - 1) * EVENTS_SHOWN + 1 : 0) ?>–<?= number_format(min($total, $at * EVENTS_SHOWN)) ?> of <?= number_format($total) ?></span><span><?= $turn($at - 1, 'Newer', 'back') . $turn($at + 1, 'Older', 'next') ?></span></div>
 </section>
