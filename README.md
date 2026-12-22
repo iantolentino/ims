@@ -41,9 +41,9 @@ C:\xampp\php\php.exe -S 127.0.0.1:8088 -t C:\xampp\htdocs\ims
 
 Open [http://127.0.0.1:8088/](http://127.0.0.1:8088/). Keep the terminal open while testing; press **Ctrl+C** to stop the server. If port 8088 is already in use, choose another port in both the command and browser address.
 
-On the first visit, create the initial **super administrator** using the setup form, then sign in. Perform the initial setup only on a trusted local machine. Registration requests remain inactive until a super administrator activates them in **Account management**.
+On the first visit, create the initial **super administrator** using the setup form, then sign in. Perform the initial setup only on a trusted local machine. Registration requests remain inactive until a super administrator activates them in **Settings → Accounts**.
 
-The forgot-password form records a reset request for a super administrator; it does not send email. The administrator sets a new password through Account management.
+The forgot-password form records a reset request for a super administrator; it does not send email. The administrator sets a new password under Settings → Accounts.
 
 ## Demo data
 
