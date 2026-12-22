@@ -2,6 +2,7 @@
 // Checks and saves what people send: new records, edits, activities, deletes and restores.
 // Call these inside saveTogether(), so a change and its history are saved together or not at all.
 require_once __DIR__ . '/records.php';
+require_once __DIR__ . '/todo.php';
 
 const REQUIRED_FIELDS = ['assets' => ['asset_id', 'name'], 'supplies' => ['sku', 'name', 'location'], 'licenses' => ['name', 'provider']];
 const LONG_FIELDS = ['notes', 'specifications', 'assignments'];
@@ -53,6 +54,18 @@ function checkSeats(array $data): void {
 function checkHolder(array $data): void {
     if ($data['status'] === 'In storage' && $data['employee'] !== '') throw new Exception('An asset in storage cannot have an employee. Clear the employee, or change the status.');
     if ($data['status'] === 'In use' && $data['employee'] . $data['department'] . $data['room'] === '') throw new Exception('An asset in use needs an employee, or a department or room if it is shared.');
+}
+// A license that was just renewed must not still be overdue or expired.
+function checkRenewed(array $data): void {
+    if ($data['renewal'] < today()) throw new Exception('The renewal date has already passed. Enter the next one.');
+    if ($data['expiry'] !== '' && $data['expiry'] < today()) throw new Exception('The expiry date has already passed. Enter the new expiry date too.');
+}
+// Refuses an activity sent from a page that is out of date, so nobody undoes what someone else just did.
+// Supplies are not checked here: Receive and Issue add to the quantity there is now, and Count checks the quantity itself.
+function checkUpToDate(string $kind, string $type, array $record, array $input): void {
+    if ($kind === 'supplies' || !isset(ACTIVITY[$kind][$type])) return;
+    if (!activityFits($kind, $type, $record['data'])) throw new Exception(ACTIVITY[$kind][$type]['label'] . " does not fit this asset, because its status is now {$record['data']['status']}. Nothing was saved.");
+    if (typedText($input, 'stamp') !== (string)$record['version']) throw new Exception('This record was changed after you opened it, so nothing was saved. Check its latest details, then try again.');
 }
 // Checks one typed value and returns it the way the database shows it, for example 1250.5 as 1250.50.
 function checkField(string $kind, string $key, string $value): string {
@@ -110,6 +123,9 @@ function recordActivity(PDO $db, string $kind, array $record, string $type, arra
         $amount = typedText($input, 'amount');
         if (!preg_match('/^\d{1,9}$/D', $amount) || ((int)$amount === 0 && $type !== 'Adjustment')) throw new Exception($type === 'Adjustment' ? 'Enter the quantity counted as a whole number, 0 or more.' : 'Enter a whole quantity of 1 or more.');
         $before = (int)$old['quantity'];
+        // A count replaces the quantity, so stock moved since the page was opened would be lost.
+        $seen = typedText($input, 'seen');
+        if ($type === 'Adjustment' && $seen !== $old['quantity']) throw new Exception($seen === '' ? 'This page is out of date. Refresh and count again.' : "The stock changed from $seen to $before after you opened this page. Check the shelf again, then enter the count.");
         $after = match ($type) { 'Receive' => $before + (int)$amount, 'Issue' => $before - (int)$amount, 'Adjustment' => (int)$amount };
         if ($after < 0) throw new Exception("Not enough stock: only $before on hand.");
         if ($after > 999999999) throw new Exception('That is more stock than one record can hold.');
@@ -125,6 +141,7 @@ function recordActivity(PDO $db, string $kind, array $record, string $type, arra
         $new[$key] = checkField($kind, $key, $value);
     }
     if ($kind === 'licenses') checkSeats($new + $old);
+    if ($type === 'Renewal') checkRenewed($new + $old);
     if ($new = changedFields($old, $new)) {
         if ($kind === 'assets') checkHolder($new + $old);
         changeRecord($db, $kind, $id, $new);
@@ -157,13 +174,14 @@ function changeSeveral(PDO $db, string $kind, string $type, array $input): strin
     $amounts = is_array($input['amounts'] ?? null) ? $input['amounts'] : [];
     $ids = idList(typedText($input, 'ids'));
     if (count($ids) > MAX_BULK) throw new Exception('Change up to ' . MAX_BULK . ' records at a time.');
+    $seen = explode(',', typedText($input, 'seen')); // the quantities on the page, in the order of the ids
     [$saved, $skipped] = [0, 0];
-    foreach ($ids as $id) {
+    foreach ($ids as $i => $id) {
         $record = findRecord($db, $kind, $id) ?? throw new Exception('One of the selected records was deleted by someone else, so nothing was saved. Refresh and select again.');
         if ($type !== 'Delete' && !activityFits($kind, $type, $record['data'])) { $skipped++; continue; }
         try {
             if ($type === 'Delete') deleteRecord($db, $kind, $id);
-            else recordActivity($db, $kind, $record, $type, ['amount' => $amounts[$id] ?? ''] + $input);
+            else recordActivity($db, $kind, $record, $type, ['amount' => $amounts[$id] ?? '', 'seen' => $seen[$i] ?? ''] + $input);
         } catch (Exception $e) {
             if (get_class($e) !== Exception::class) throw $e; // not written for users
             throw new Exception(recordName($kind, $record['data']) . ': ' . $e->getMessage() . ' Nothing was saved.');

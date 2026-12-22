@@ -126,8 +126,9 @@ function showPicked() {
   const chosen = picked();
   const wasHidden = bar.hidden;
   bar.hidden = !chosen.length;
-  $('strong', bar).textContent = `${chosen.length} selected`;
   const found = matching();
+  const unseen = chosen.filter(row => !found.includes(row)).length; // ticked before the search or filters changed
+  $('strong', bar).textContent = `${chosen.length} selected${unseen ? `, ${unseen} hidden by filters` : ''}`;
   const all = $('#pick-all');
   all.textContent = `Select all ${found.length}`;
   all.hidden = found.every(row => boxOf(row).checked);
@@ -158,6 +159,8 @@ function openAction(type, records, { keep = false, amounts = {}, bulk = false } 
   form.elements.action.value = bulk ? 'bulk' : 'event';
   form.elements.event_type.value = type;
   form.elements.id.value = bulk ? '' : first.dataset.id;
+  form.elements.stamp.value = bulk ? '' : first.dataset.stamp;
+  form.elements.seen.value = records.map(record => record.dataset.quantity).join(',');
   form.elements.ids.value = bulk ? records.map(record => record.dataset.id).join(',') : '';
   $('h2', form).textContent = bulk ? `${labelOf(type)}: ${things(fitting.length)}` : labelOf(type);
   $('[data-who]', form).textContent = bulk ? (skipped ? `${things(skipped)} will be skipped because of the current status.` : 'Applies to everything you selected.') : `${first.dataset.name}, ${first.dataset.about}`;
@@ -188,7 +191,9 @@ function askDelete(records) {
   form.elements.action.value = several ? 'bulk' : 'delete';
   form.elements.id.value = several ? '' : records[0].dataset.id;
   form.elements.ids.value = several ? records.map(record => record.dataset.id).join(',') : '';
-  form.dataset.confirm = `Delete ${several ? things(records.length) : records[0].dataset.name}? ${several ? 'They move' : 'It moves'} to deleted records and can be restored from there.`;
+  const found = matching();
+  const unseen = several ? records.filter(row => !found.includes(row)).length : 0;
+  form.dataset.confirm = `Delete ${several ? things(records.length) : records[0].dataset.name}? ${several ? 'They move' : 'It moves'} to deleted records and can be restored from there.${unseen ? ` ${unseen} of them ${unseen === 1 ? 'is' : 'are'} hidden by your search or filters.` : ''}`;
   form.requestSubmit();
 }
 const act = (type, records, bulk = false) => (type === 'Delete' ? askDelete(records) : openAction(type, records, { bulk }));

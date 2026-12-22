@@ -30,7 +30,7 @@ $perGroup = array_count_values(array_column($jobs, 'group'));
         <p class="why"><?= icon('warn') ?><?= esc($job['why']) ?></p>
         <?php if ($type): $rule = ACTIVITY[$k][$type]; ?>
           <form method="post" action="<?= $link($group, $job['key']) ?>" class="stack">
-            <?= csrfField() . onceField() ?><input type="hidden" name="kind" value="<?= $k ?>"><input type="hidden" name="id" value="<?= $r['id'] ?>"><input type="hidden" name="action" value="event"><input type="hidden" name="event_type" value="<?= $type ?>">
+            <?= csrfField() . onceField() ?><input type="hidden" name="kind" value="<?= $k ?>"><input type="hidden" name="id" value="<?= $r['id'] ?>"><input type="hidden" name="stamp" value="<?= esc($r['version']) ?>"><input type="hidden" name="action" value="event"><input type="hidden" name="event_type" value="<?= $type ?>">
             <?php if ($type === 'Receive'): ?><label class="field"><span>Quantity received</span><input name="amount" type="number" min="1" step="1" required value="<?= esc(typedText($typed, 'amount')) ?>"></label><?php endif; ?>
             <?php if ($type === 'Return'): ?><p>Use this when the repair is finished. The asset goes back to storage.</p><?php endif; ?>
             <?= activityFields($k, $type, $typed) ?>

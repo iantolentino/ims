@@ -8,6 +8,9 @@ const LOGO_MAX_BYTES = 1024 * 1024;
 function logoImage(string $class = '', string $up = ''): string {
     $own = is_file(LOGO_FILE);
     $address = $own ? 'logo.php?v=' . filemtime(LOGO_FILE) : 'frontend/logo.png';
+    // The side bar follows the theme, so the original logo has a lighter copy for dark. An uploaded one gets a white plate there.
+    if ($class === 'brandlogo') return $own ? "<img class=\"plate\" src=\"$address\" alt=\"Company logo\">"
+        : '<img class="on-light" src="frontend/logo.png" alt="Strata Staff"><img class="on-dark" src="frontend/logo-dark.png" alt="Strata Staff">';
     return "<img class=\"$class\" src=\"$up$address\" alt=\"" . ($own ? 'Company logo' : 'Strata Staff') . '">';
 }
 

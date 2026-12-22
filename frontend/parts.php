@@ -55,6 +55,12 @@ function csrfField(): string { return '<input type="hidden" name="csrf" value="'
 // Each form carries its own number, so a double click saves once.
 function onceField(): string { return '<input type="hidden" name="once" value="' . bin2hex(random_bytes(16)) . '">'; }
 
+// Shown on every page to the people who can do something about it.
+function backupWarning(bool $failed, array $user): string {
+    if (!$failed || !can($user, 'view_logs')) return '';
+    return '<div class="notice error" role="alert">Today\'s backup could not be saved. Check that the disk is not full and that the app can write to the backups folder. The reason is in logs/app.log.</div>';
+}
+
 // Status is always a word. Color only supports it.
 function badge(string $text): string {
     foreach (TONES as $tone => $words) if (in_array($text, $words, true)) break;
@@ -120,7 +126,7 @@ function recordAttributes(string $kind, array $record): string {
         'supplies' => "{$data['quantity']} on hand at {$data['location']}",
         'licenses' => seatsUsed($data) . ' seats used',
     };
-    return ' data-id="' . (int)$record['id'] . '" data-name="' . esc(recordName($kind, $data)) . '" data-about="' . esc($about) . '" data-fits="' . implode(' ', $fits) . '"';
+    return ' data-id="' . (int)$record['id'] . '" data-stamp="' . esc($record['version']) . '" data-name="' . esc(recordName($kind, $data)) . '" data-about="' . esc($about) . '" data-quantity="' . esc($data['quantity'] ?? '') . '" data-fits="' . implode(' ', $fits) . '"';
 }
 
 // One form field, with its label.

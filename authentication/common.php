@@ -22,10 +22,24 @@ const ROLES=['superadmin'=>'Super administrator','admin'=>'Admin','support'=>'Su
 const PERMISSIONS=['delete_records'=>['superadmin','admin'],'manage_lists'=>['superadmin','admin'],'manage_accounts'=>['superadmin'],'view_logs'=>['superadmin'],'change_logo'=>['superadmin']];
 function can(array $user,string $permission):bool{return in_array($user['role'],PERMISSIONS[$permission]??[],true);}
 const MIN_PASSWORD=15;
+// What is left of a password without the parts that are guessed first: repeats, common words and runs such as 1234 or qwerty.
+function hardPart(string $password):string{
+ $text=strtr(strtolower($password),['@'=>'a','$'=>'s']);
+ $text=preg_replace('/(.{3,})\1+/s','$1',$text);
+ $text=str_replace(['password','passw0rd','letmein','welcome','iloveyou','administrator','admin','monkey','dragon','football','baseball','superman','sunshine','princess','changeme','secret','inventory','login'],'',$text);
+ $runs='01234567890 abcdefghijklmnopqrstuvwxyz qwertyuiopasdfghjklzxcvbnm 1qaz2wsx3edc4rfv5tgb6yhn7ujm8ik,9ol.0p;/';
+ $runs.=' '.strrev($runs);
+ for($i=0;$i+4<=strlen($text);){
+  for($n=0;$i+$n+4<=strlen($text) && str_contains($runs,substr($text,$i,$n+4));$n++);
+  if($n)$text=substr_replace($text,'',$i,$n+3);else $i++;
+ }
+ return $text;
+}
 function checkPassword(string $password,string $username):void{
  if(mb_strlen($password)<MIN_PASSWORD)throw new Exception('Password must have at least '.MIN_PASSWORD.' characters. A few unrelated words work well.');
  if(strlen($password)>72)throw new Exception('Password is too long. Use 72 characters or fewer.'); // bcrypt ignores anything after 72 bytes
  if(count(array_unique(str_split($password)))<5 || ($username!=='' && stripos($password,$username)!==false))throw new Exception('Password is too easy to guess. Do not repeat characters or include the username.');
+ if(strlen(hardPart($password))<8)throw new Exception('Password is too easy to guess. Avoid common words, repeats, and runs such as 1234 or qwerty. A few unrelated words work well.');
 }
 function checkNames(string $name,string $username):void{
  if($name==='' || mb_strlen($username)<3)throw new Exception('Enter a name and a username of at least 3 characters.');
@@ -38,7 +52,19 @@ function checkRequestLimit(PDO $db,string $ip):void{
 }
 const LOGIN_WINDOW=900; // seconds
 // Blocks after 5 failures for one username, or 20 for any username, from the same address.
-function loginBlocked(PDO $db,string $username,string $ip):bool{$db->exec('DELETE FROM login_failures WHERE failed_at<UTC_TIMESTAMP()-INTERVAL '.LOGIN_WINDOW.' SECOND');$q=$db->prepare('SELECT COALESCE(SUM(username=?),0),COUNT(*) FROM login_failures WHERE ip_address=?');$q->execute([$username,$ip]);[$forUser,$forIp]=$q->fetch(PDO::FETCH_NUM);return $forUser>=5||$forIp>=20;}
+// After 20 failures for one username from all addresses together, only addresses where that person has signed in
+// before may try. So guessing from many addresses is stopped, and nobody can lock a colleague out of their usual place.
+function loginBlocked(PDO $db,string $username,string $ip):bool{
+ $db->exec('DELETE FROM login_failures WHERE failed_at<UTC_TIMESTAMP()-INTERVAL '.LOGIN_WINDOW.' SECOND');
+ $q=$db->prepare('SELECT COALESCE(SUM(username=? AND ip_address=?),0),COALESCE(SUM(ip_address=?),0),COALESCE(SUM(username=?),0) FROM login_failures');
+ $q->execute([$username,$ip,$ip,$username]);
+ [$forBoth,$forIp,$forUser]=$q->fetch(PDO::FETCH_NUM);
+ if($forBoth>=5 || $forIp>=20)return true;
+ if($forUser<20)return false;
+ $q=$db->prepare("SELECT 1 FROM audit_log l JOIN accounts a ON a.id=l.account_id WHERE a.username=? AND l.action='Signed in' AND l.ip_address=? LIMIT 1");
+ $q->execute([$username,$ip]);
+ return !$q->fetchColumn();
+}
 function isLocalRequest():bool{return in_array($_SERVER['REMOTE_ADDR']??'',['127.0.0.1','::1'],true)&&empty($_SERVER['HTTP_X_FORWARDED_FOR'])&&empty($_SERVER['HTTP_FORWARDED']);}
 function validDate($value):bool{if(!is_string($value))return false;$d=DateTimeImmutable::createFromFormat('!Y-m-d',$value);return $d && $d->format('Y-m-d')===$value;}
 function esc($v){return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}

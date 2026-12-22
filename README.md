@@ -24,7 +24,9 @@ Recording an activity also updates the record: **Assign** sets the employee and 
 ## Requirements
 
 - PHP 8.4 with the `pdo_mysql` and `mbstring` extensions enabled. PHP 8.2 also works, but its security updates end on 31 December 2026.
-- MariaDB 10.4 or newer, or MySQL 8.0.16 or newer. XAMPP includes MariaDB. Only MariaDB 10.4 has been tested.
+- MariaDB 10.11 or newer, or MySQL 8.4 or newer, for a live server. Older versions such as MariaDB 10.4 and MySQL 8.0 no longer get security updates.
+- For local use only, the MariaDB 10.4 that comes with XAMPP is fine.
+- Tested on MariaDB 10.11.20 and 10.4.32. MySQL has not been tested yet, so run the tests on it before using it live.
 - Writable `backups/`, `logs/` and `uploads/` directories.
 - A modern web browser with JavaScript enabled.
 
@@ -64,7 +66,9 @@ C:\php84\php.exe -S 127.0.0.1:8088 -t C:\Projects\Claude-Projects\ims\public
 
 Open [http://127.0.0.1:8088/](http://127.0.0.1:8088/). Keep the terminal open while testing; press **Ctrl+C** to stop the server. If port 8088 is already in use, choose another port in both the command and browser address.
 
-On the first visit, create the initial **super administrator** using the setup form, then sign in. The setup form only works from the server computer itself. On a hosted server, run `php backend/create-admin.php` in its terminal instead. Without a terminal, set up the system on your own computer and import one of its backup files with phpMyAdmin. Five failed sign-ins for one username block further attempts from that address for 15 minutes. New passwords need at least 15 characters, and people are signed out after 30 minutes without activity. Super administrators can deactivate accounts under **Settings → Accounts**. Registration requests remain inactive until a super administrator activates or rejects them there.
+On the first visit, create the initial **super administrator** using the setup form, then sign in. The setup form only works from the server computer itself. On a hosted server, run `php backend/create-admin.php` in its terminal instead. Without a terminal, set up the system on your own computer and import one of its backup files with phpMyAdmin. Five failed sign-ins for one username block further attempts from that address for 15 minutes. After 20 failures from any addresses, only addresses where that person has signed in before may try. New passwords need at least 15 characters and cannot be mostly common words, repeats or runs such as 1234, and people are signed out after 30 minutes without activity. Super administrators can deactivate accounts under **Settings → Accounts**. Registration requests remain inactive until a super administrator activates or rejects them there.
+
+If a super administrator cannot sign in, run `php backend/create-admin.php --reset username` in the server's terminal to set a new password.
 
 The forgot-password form records a reset request for a super administrator; it does not send email. The administrator sets a temporary password under **Settings → Accounts**, and everyone can choose their own under **Settings → My account**. Each address can send 10 account or reset requests an hour.
 
@@ -108,7 +112,7 @@ backups/           Daily database copies (not in Git)
 uploads/           The company logo, if you changed it (not in Git, and not in the backups)
 ```
 
-The app saves the whole database to `backups/` on the first signed-in page of each day and keeps the newest 14. Run `php backend/backup.php` to save one now. To restore, create an empty database, name it in `config.php`, and run `php backend/backup.php --restore backups/daily-2026-01-31.sql`. Copy backups to another device too: these are on the same disk. Security log entries are kept for one year.
+The app saves the whole database to `backups/` on the first signed-in page of each day and keeps the newest 14. Run `php backend/backup.php` to save one now. To restore, create an empty database, name it in `config.php`, and run `php backend/backup.php --restore backups/daily-2026-01-31.sql`. If a backup cannot be saved, super administrators see a warning on every page. Copy backups to another device too: these are on the same disk. Security log entries are kept for one year.
 
 ## Current limitations and deployment
 

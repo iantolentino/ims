@@ -46,6 +46,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') try {
                 restoreRecord($db, $k, $record);
                 return ['Record restored.', "$list&view=$id"];
             case 'event':
+                checkUpToDate($k, $type, $record, $_POST);
                 recordActivity($db, $k, $record, $type, $_POST);
                 return [ACTIVITY[$k][$type]['label'] . ' saved for ' . recordName($k, $record['data']) . '.', pageAfter($page, $text, "$list&view=$id")];
         }
@@ -103,6 +104,7 @@ $refused = $error !== '' && in_array($posted('action'), ['event', 'bulk'], true)
 <body>
 <?php require __DIR__ . '/../frontend/shell.php'; ?>
 <main id="main" class="page-<?= $file ?>">
+  <?= backupWarning($backupFailed, $user) ?>
   <?php if ($error && !$refused): ?><div class="notice error" role="alert"><?= esc($error) ?></div><?php endif; ?>
   <?php require __DIR__ . "/../frontend/pages/$file.php"; ?>
 </main>

@@ -353,7 +353,7 @@ $before = $held();
 $reply = $bulk($helper, 'supplies', $stocks, 'Issue', ['amounts' => [$ink => '1', $second => '9999']]);
 check('one refused quantity undoes them all and is named', $held() === $before && str_contains($reply, 'Ink bottle (S1): Not enough stock') && str_contains($reply, 'data-open="Issue"') && str_contains($reply, '9999'));
 check('a missing quantity is refused', str_contains($bulk($helper, 'supplies', $stocks, 'Receive', ['amounts' => [$ink => '1']]), 'Enter a whole quantity') && $held() === $before);
-$bulk($helper, 'supplies', $stocks, 'Adjustment', ['amounts' => [$ink => $before[0], $second => $before[1]]]);
+$bulk($helper, 'supplies', $stocks, 'Adjustment', ['amounts' => [$ink => $before[0], $second => $before[1]], 'seen' => implode(',', $held())]);
 check('several supplies are counted together', $told($helper, 'Count saved for 2 supplies.') && $held() === $before);
 $bulk($helper, 'licenses', [$plan], 'Renewal', ['renewal' => '2029-01-01']);
 check('licenses can be renewed from a selection', field('licenses', $plan, 'renewal') === '2029-01-01' && field('licenses', $plan, 'expiry') === '2027-01-31');
@@ -497,12 +497,13 @@ $anyone = new Browser;
 check('a new logo shows in the side bar and at sign-in', $anyone->send('logo.php') === $picture && str_contains($boss->send('index.php'), 'src="logo.php?v=') && str_contains($anyone->send($login), 'src="../logo.php?v='));
 $boss->send($logo, ['action' => 'original'] + $token);
 $anyone->send('logo.php');
-check('the original logo can be put back', $anyone->status === 404 && str_contains($boss->send('index.php'), 'src="frontend/logo.png"') && value("SELECT COUNT(*) FROM audit_log WHERE action LIKE 'Logo changed%'") === 2);
+check('the original logo can be put back', $anyone->status === 404 && str_contains($boss->send('index.php'), 'src="frontend/logo-dark.png"') && value("SELECT COUNT(*) FROM audit_log WHERE action LIKE 'Logo changed%'") === 2);
 check('an open record shows its ID and status once', substr_count(explode('</aside>', explode('<aside class="drawer"', $boss->send("index.php?page=assets&view=$asset"))[1])[0], '>A1<') === 1 && substr_count(explode('</aside>', explode('<aside class="drawer"', $boss->send("index.php?page=assets&view=$asset"))[1])[0], 'class="badge') === 1);
 check('a record that does not exist shows the list', str_contains($boss->send('index.php?page=assets&view=99999'), 'class="records"'));
 check('daily backup was made', count(glob("$copy/backups/daily-*.sql")) === 1);
 
 echo 'Findings from the project audit'.PHP_EOL;
+act($helper, 'assets', $desk, 'Return');
 check('a mistyped employee number is refused', str_contains(act($helper, 'assets', $desk, 'Assignment', ['employee' => 'Ana (E9)']), 'No employee matches') && value("SELECT COUNT(*) FROM employees WHERE full_name LIKE '%(E9)'") === 0);
 $shared = add($helper, 'assets', ['asset_id' => 'F1', 'name' => 'Kiosk', 'status' => 'In use', 'site' => 'Main', 'room' => '5']);
 check('a transfer cannot leave an asset in use with nobody and nowhere', str_contains(act($helper, 'assets', $shared, 'Transfer', ['site' => 'Main', 'room' => '']), 'needs an employee') && field('assets', $shared, 'room') === '5');
@@ -521,6 +522,97 @@ $db->exec('DELETE FROM login_failures');
 $weak = insertRow($db, 'accounts', ['username' => 'oldhash', 'display_name' => 'Old hash', 'password_hash' => password_hash($password, PASSWORD_BCRYPT, ['cost' => 4]), 'is_active' => 1]);
 $stranger->login('oldhash', $password);
 check('an older password hash is made stronger at sign-in', !password_needs_rehash(value("SELECT password_hash FROM accounts WHERE id=$weak"), PASSWORD_DEFAULT));
+
+echo 'Findings from the redesign review'.PHP_EOL;
+$lent = add($helper, 'assets', ['asset_id' => 'G1', 'name' => 'Camera', 'status' => 'In storage']);
+$page = "index.php?page=assets&view=$lent";
+[$one, $two] = [$helper->hidden($page, 'event'), $manager->hidden($page, 'event')];
+$helper->send($page, ['event_type' => 'Assignment', 'employee' => 'Gina'] + $one);
+$reply = $manager->send($page, ['event_type' => 'Assignment', 'employee' => 'Hugo'] + $two);
+check('an asset someone else just assigned is not assigned again', str_contains($reply, 'its status is now In use') && field('assets', $lent, 'employee') === 'Gina');
+$old = $manager->hidden($page, 'event');
+act($helper, 'assets', $lent, 'Transfer', ['site' => 'Main', 'room' => '7']);
+$reply = $manager->send($page, ['event_type' => 'Transfer', 'site' => 'Main', 'room' => '8'] + $old);
+check('an activity from an old page is refused', str_contains($reply, 'changed after you opened it') && field('assets', $lent, 'room') === '7');
+check('it works again from the latest page', $manager->send($page, ['event_type' => 'Transfer', 'site' => 'Main', 'room' => '8'] + $manager->hidden($page, 'event')) === '' && field('assets', $lent, 'room') === '8');
+$old = $manager->hidden($page, 'event');
+$edit = "index.php?page=assets&edit=$lent";
+$helper->send($edit, ['asset_id' => 'G1', 'name' => 'Camera', 'status' => 'Retired'] + $helper->hidden($edit));
+$manager->send($page, ['event_type' => 'Return'] + $old);
+check('an old page cannot bring back a retired asset', field('assets', $lent, 'status') === 'Retired');
+$pens = add($helper, 'supplies', ['sku' => 'G2', 'name' => 'Pens', 'location' => 'Main', 'quantity' => '5']);
+$page = "index.php?page=supplies&view=$pens";
+$old = $manager->hidden($page, 'event');
+move($helper, $pens, 'Receive', '10');
+$manager->send($page, ['event_type' => 'Issue', 'amount' => '3'] + $old);
+check('stock from two people is still counted', field('supplies', $pens, 'quantity') === '12');
+$plan = add($helper, 'licenses', ['name' => 'Plan', 'provider' => 'Maker', 'renewal' => '2020-01-01', 'expiry' => '2020-02-01']);
+check('a license cannot be renewed to a past date', str_contains(act($helper, 'licenses', $plan, 'Renewal', ['renewal' => '2020-03-01', 'expiry' => '2099-01-01']), 'renewal date has already passed'));
+check('renewing asks for a new expiry date if the old one has passed', str_contains(act($helper, 'licenses', $plan, 'Renewal', ['renewal' => '2099-01-01', 'expiry' => '']), 'Enter the new expiry date') && field('licenses', $plan, 'renewal') === '2020-01-01');
+act($helper, 'licenses', $plan, 'Renewal', ['renewal' => '2099-01-01', 'expiry' => '2099-02-01']);
+check('a license is renewed with both dates', field('licenses', $plan, 'expiry') === '2099-02-01');
+$group = 'index.php?page=todo&group=Repairs';
+$fix = add($helper, 'assets', ['asset_id' => 'G3', 'name' => 'Drill', 'status' => 'Under repair']);
+$job = "$group&job=assets-$fix-Repairs";
+$manager->send($job, $manager->hidden($job, 'event'));
+check('a job can still be finished from To do', field('assets', $fix, 'status') === 'In storage');
+
+echo 'Safety findings from the second audit'.PHP_EOL;
+$page = "index.php?page=supplies&view=$pens"; // 12 on hand
+$old = $manager->hidden($page, 'event');
+move($helper, $pens, 'Issue', '2');
+$reply = $manager->send($page, ['event_type' => 'Adjustment', 'amount' => '12'] + $old);
+check('a count made before stock moved is refused', str_contains($reply, 'from 12 to 10') && field('supplies', $pens, 'quantity') === '10');
+move($manager, $pens, 'Adjustment', '9');
+check('counting again from the latest page works', field('supplies', $pens, 'quantity') === '9');
+$tape = add($helper, 'supplies', ['sku' => 'S9', 'name' => 'Tape', 'location' => 'Main', 'quantity' => '4']);
+$countBoth = fn($seen) => $bulk($manager, 'supplies', [$pens, $tape], 'Adjustment', ['amounts' => [$pens => '8', $tape => '3'], 'seen' => $seen]);
+$reply = $countBoth('9,5');
+check('one old quantity undoes a count of several supplies', str_contains($reply, 'Tape') && str_contains($reply, 'from 5 to 4') && field('supplies', $pens, 'quantity') === '9');
+$countBoth('9,4');
+check('and it works with the latest quantities', field('supplies', $pens, 'quantity') === '8' && field('supplies', $tape, 'quantity') === '3');
+
+foreach (['password1234567', 'qwertyuiopasdfg', '123456789012345', 'P@ssword2026!!!', 'monkeymonkeymonkey', '1qaz2wsx3edc4rfv'] as $weak) {
+    $boss->send($accounts, ['name' => 'Weak', 'username' => 'weakling', 'password' => $weak, 'role' => 'support'] + $boss->hidden($accounts, 'create'));
+}
+check('well-known passwords are refused', value("SELECT COUNT(*) FROM accounts WHERE username='weakling'") === 0);
+$boss->send($accounts, ['name' => 'Fine', 'username' => 'finefine', 'password' => 'my password is green tea', 'role' => 'support'] + $boss->hidden($accounts, 'create'));
+check('a sentence with a common word in it is allowed', value("SELECT COUNT(*) FROM accounts WHERE username='finefine'") === 1);
+
+$db->exec('DELETE FROM login_failures');
+for ($i = 1; $i <= 20; $i++) foreach (['finefine', 'manager'] as $name) insertRow($db, 'login_failures', ['username' => $name, 'ip_address' => "203.0.113.$i"]);
+$stranger = new Browser;
+$stranger->login('finefine', 'my password is green tea');
+check('many failures from other addresses block a new address', $stranger->location === '');
+$stranger->login('manager', $password);
+check('but not an address where that person signed in before', str_contains($stranger->location, 'index.php'));
+$db->exec('DELETE FROM login_failures');
+$stranger->login('finefine', 'my password is green tea');
+check('and the new address works once the failures are gone', str_contains($stranger->location, 'index.php'));
+
+$warning = 'backup could not be saved';
+check('no backup warning when the backup worked', !str_contains($boss->send('index.php'), $warning));
+$log = file_get_contents("$copy/logs/app.log");
+rename("$copy/backups", "$copy/backups-kept");
+file_put_contents("$copy/backups", 'in the way');
+check('a failed backup is shown to the super administrator', str_contains($boss->send('index.php'), $warning) && str_contains($boss->send('settings.php'), $warning));
+check('but not to others', !str_contains($manager->send('index.php'), $warning));
+unlink("$copy/backups");
+rename("$copy/backups-kept", "$copy/backups");
+file_put_contents("$copy/logs/app.log", $log); // the warnings above were on purpose
+check('the warning goes away when backups work again', !str_contains($boss->send('index.php'), $warning));
+
+$reset = function (string $username, string $typed) use ($copy): string {
+    file_put_contents("$copy/typed.txt", $typed);
+    return command($copy, 'backend/create-admin.php --reset '.escapeshellarg($username).' < '.escapeshellarg("$copy/typed.txt"));
+};
+check('the terminal reset needs a strong password', str_contains($reset('boss', "short\n"), 'at least 15'));
+check('and is only for super administrators', str_contains($reset('manager', "$new\n"), 'No super administrator') && password_verify($password, value("SELECT password_hash FROM accounts WHERE username='manager'")));
+check('a forgotten super administrator password can be reset', str_contains($reset('boss', "$new\n"), 'Password reset'));
+$boss->send('index.php');
+$signedOut = str_contains($boss->location, 'login.php');
+$boss->login('boss', $new);
+check('it signs out the old sessions and is in the security log', $signedOut && str_contains($boss->location, 'index.php') && value("SELECT COUNT(*) FROM audit_log WHERE action='Password reset' AND detail LIKE '%boss%terminal%'") === 1);
 
 echo 'Test data and guide'.PHP_EOL;
 check('demo data loads once', str_contains(command($copy, 'backend/seed-demo.php'), 'Added 30') && str_contains(command($copy, 'backend/seed-demo.php'), 'already added'));

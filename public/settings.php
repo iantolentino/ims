@@ -175,6 +175,7 @@ function rowData(string $created, int $id, string ...$text): string {
 <body>
 <?php require __DIR__.'/../frontend/shell.php'; ?>
 <main id="main" class="page-settings">
+  <?= backupWarning($backupFailed, $user) ?>
   <header class="pagehead"><h1>Settings</h1><button type="button" class="button plain" data-dialog="logout-dialog">Log Out</button></header>
   <nav class="tabs" aria-label="Settings sections">
     <?php foreach ($tabs as $key => $label): ?>

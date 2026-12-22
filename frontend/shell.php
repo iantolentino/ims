@@ -9,7 +9,7 @@ foreach (array_slice(preg_split('/\s+/', trim($user['display_name'])), 0, 2) as 
 ?>
 <a class="skip" href="#main">Skip to content</a>
 <div class="side">
-  <a class="brand" href="index.php"><?= logoImage() ?></a>
+  <a class="brand" href="index.php"><?= logoImage('brandlogo') ?></a>
   <a class="who" href="settings.php"><span class="avatar" aria-hidden="true"><?= esc($initials) ?></span><span><strong><?= esc($user['display_name']) ?></strong><small><?= esc(ROLES[$user['role']] ?? $user['role']) ?></small></span></a>
   <nav aria-label="Main">
     <?php foreach ($menu as $key => [$label, $href]): ?>
