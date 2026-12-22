@@ -28,12 +28,13 @@ function raiseVersions(PDO $db, string $list, int $id): void {
     }
 }
 
-// Adds a name (id 0) or changes one.
-function saveListName(PDO $db, string $list, int $id, string $name, string $code): string {
+// Adds a name (id 0) or changes one. $was is the name on the page, so an old page cannot undo a newer change.
+function saveListName(PDO $db, string $list, int $id, string $name, string $code, string $was = ''): string {
     $limit = $list === 'employees' ? 140 : 200; // leaves room for the employee number
     if ($name === '' || mb_strlen($name) > $limit) throw new Exception("Enter a name of up to $limit characters.");
     if (mb_strlen($code) > 50) throw new Exception('Employee numbers have up to 50 characters.');
     $old = $id ? listEntry($db, $list, $id) : null;
+    if ($old && $was !== $old['label']) throw new Exception("This name was changed to {$old['label']} after you opened the page, so nothing was saved. Check it, then try again.");
     $others = array_filter(listRows($db, $list), fn($row) => $row['id'] !== $id);
     foreach ($others as $row) {
         if ($code !== '' && mb_strtolower((string)$row['code']) === mb_strtolower($code)) throw new Exception("That employee number belongs to {$row['label']}.");

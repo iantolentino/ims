@@ -8,7 +8,7 @@ $initials = '';
 foreach (array_slice(preg_split('/\s+/', trim($user['display_name'])), 0, 2) as $part) $initials .= mb_strtoupper(mb_substr($part, 0, 1));
 ?>
 <a class="skip" href="#main">Skip to content</a>
-<div class="side">
+<div class="side" data-idle="<?= IDLE_SECONDS ?>">
   <a class="brand" href="index.php"><?= logoImage('brandlogo') ?></a>
   <a class="who" href="settings.php"><span class="avatar" aria-hidden="true"><?= esc($initials) ?></span><span><strong><?= esc($user['display_name']) ?></strong><small><?= esc(ROLES[$user['role']] ?? $user['role']) ?></small></span></a>
   <nav aria-label="Main">
@@ -23,3 +23,9 @@ foreach (array_slice(preg_split('/\s+/', trim($user['display_name'])), 0, 2) as 
     <label class="search"><?= icon('scan') ?><span class="sr">Scan or type a tag, item or person</span><input type="search" name="q" maxlength="200" autocomplete="off" required placeholder="Scan or type a tag, item or person"></label>
   </form>
 </header>
+<dialog id="idle-dialog" aria-labelledby="idle-title">
+  <div class="dialog-form">
+    <h2 id="idle-title"></h2><p role="status"></p>
+    <div class="dialog-actions"><a class="button secondary" href="authentication/login.php" target="_blank" rel="noopener">Sign in</a><button type="button" class="button primary"></button></div>
+  </div>
+</dialog>

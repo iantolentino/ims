@@ -18,7 +18,7 @@ $roomName = $blank($room, 'No room');
 <?php if ($room !== '' && $here): $toAudit = array_filter($here, fn($r) => activityFits('assets', 'Audit', $r['data'])); ?>
   <header class="pagehead"><div><h1><?= esc($roomName) ?></h1><small><?= esc($siteName) ?></small></div>
     <?php if ($toAudit): ?><form method="post" data-confirm="Record an audit for <?= counted(count($toAudit), 'asset', 'assets') ?> in <?= esc($roomName) ?>? Do this after seeing them all." data-confirm-button="Record audit">
-      <?= csrfField() . onceField() ?><input type="hidden" name="kind" value="assets"><input type="hidden" name="action" value="bulk"><input type="hidden" name="event_type" value="Audit"><input type="hidden" name="ids" value="<?= implode(',', array_column($toAudit, 'id')) ?>"><input type="hidden" name="detail" value="Seen in <?= esc($roomName) ?>">
+      <?= csrfField() . onceField() ?><input type="hidden" name="kind" value="assets"><input type="hidden" name="action" value="bulk"><input type="hidden" name="event_type" value="Audit"><input type="hidden" name="ids" value="<?= implode(',', array_column($toAudit, 'id')) ?>"><input type="hidden" name="in_site" value="<?= esc($site === NOT_SET ? '' : $site) ?>"><input type="hidden" name="in_room" value="<?= esc($room === NOT_SET ? '' : $room) ?>"><input type="hidden" name="detail" value="Seen in <?= esc($roomName) ?>">
       <button class="button primary"><?= icon('audit') ?>Record audit for this room</button></form><?php endif; ?>
   </header>
   <section class="panel"><div class="panelhead"><h2><?= counted(count($here), 'asset', 'assets') ?></h2></div><?= recordTable('assets', $here, ['name', 'status', 'employee', 'audit']) ?></section>

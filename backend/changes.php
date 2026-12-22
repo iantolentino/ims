@@ -35,7 +35,7 @@ const ACTIVITY = [
 ];
 const MAY_BE_BLANK = ['room', 'expiry', 'condition']; // of the fields asked for
 const KEPT_IF_BLANK = ['expiry', 'condition']; // a blank one leaves the record as it was
-const MAX_BULK = 200; // PHP drops form fields after the first 1,000
+const MAX_BULK = 200; // PHP drops form fields after the first 1,000. Audits have no field for each record, so they have no limit.
 
 function typedText(array $input, string $key): string { $value = $input[$key] ?? ''; return is_string($value) ? trim($value) : ''; }
 
@@ -173,12 +173,14 @@ function changeSeveral(PDO $db, string $kind, string $type, array $input): strin
     if (!$rule || !($rule['bulk'] ?? $type === 'Delete')) throw new Exception('Choose an activity from the list.');
     $amounts = is_array($input['amounts'] ?? null) ? $input['amounts'] : [];
     $ids = idList(typedText($input, 'ids'));
-    if (count($ids) > MAX_BULK) throw new Exception('Change up to ' . MAX_BULK . ' records at a time.');
+    if ($type !== 'Audit' && count($ids) > MAX_BULK) throw new Exception('Change up to ' . MAX_BULK . ' records at a time.');
     $seen = explode(',', typedText($input, 'seen')); // the quantities on the page, in the order of the ids
-    [$saved, $skipped] = [0, 0];
+    $room = isset($input['in_site']) ? [typedText($input, 'in_site'), typedText($input, 'in_room')] : null; // sent by a room audit
+    [$saved, $skipped, $moved] = [0, 0, 0];
     foreach ($ids as $i => $id) {
         $record = findRecord($db, $kind, $id) ?? throw new Exception('One of the selected records was deleted by someone else, so nothing was saved. Refresh and select again.');
         if ($type !== 'Delete' && !activityFits($kind, $type, $record['data'])) { $skipped++; continue; }
+        if ($room && [$record['data']['site'], $record['data']['room']] !== $room) { $moved++; continue; }
         try {
             if ($type === 'Delete') deleteRecord($db, $kind, $id);
             else recordActivity($db, $kind, $record, $type, ['amount' => $amounts[$id] ?? '', 'seen' => $seen[$i] ?? ''] + $input);
@@ -188,6 +190,7 @@ function changeSeveral(PDO $db, string $kind, string $type, array $input): strin
         }
         $saved++;
     }
+    if (!$saved && $moved) throw new Exception('These assets are no longer in this room, so nothing was saved.');
     if (!$saved) throw new Exception("{$rule['label']} does not fit any of the selected records, so nothing was saved.");
-    return ($type === 'Delete' ? 'Deleted ' : "{$rule['label']} saved for ") . counted($saved, ...KIND_NAMES[$kind]) . '.' . ($skipped ? " Skipped $skipped because of the current status." : '');
+    return ($type === 'Delete' ? 'Deleted ' : "{$rule['label']} saved for ") . counted($saved, ...KIND_NAMES[$kind]) . '.' . ($skipped ? " Skipped $skipped because of the current status." : '') . ($moved ? ' Skipped ' . counted($moved, 'asset', 'assets') . ' no longer in this room.' : '');
 }

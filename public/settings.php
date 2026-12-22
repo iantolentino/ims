@@ -57,7 +57,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'lists') try {
     $id = (int)$text('id');
     $message = saveTogether($db, fn() => match ($text('action')) {
         'add' => saveListName($db, $list, 0, $text('name'), $text('code')),
-        'rename' => saveListName($db, $list, $id ?: throw new Exception('That name was not found.'), $text('name'), $text('code')),
+        'rename' => saveListName($db, $list, $id ?: throw new Exception('That name was not found.'), $text('name'), $text('code'), $text('was')),
         'hide', 'show' => showListName($db, $list, $id, $text('action') === 'show'),
         'merge' => mergeListNames($db, $list, $id, (int)$text('into')),
         default => throw new Exception('Invalid action.'),
@@ -281,7 +281,7 @@ function rowData(string $created, int $id, string ...$text): string {
             <td><?= $row['uses'] ?> <?= $row['uses'] === 1 ? 'record' : 'records' ?></td>
             <td><?= badge($shown ? 'Shown' : 'Hidden') ?></td>
             <td class="rowtools"><div class="row-actions">
-              <button type="button" class="icon-button" data-dialog="rename-dialog" data-id="<?= $id ?>" data-name="<?= $label ?>" data-values="<?= esc(json_encode(['name' => $row['name']] + ($list === 'employees' ? ['code' => (string)$row['code']] : []))) ?>" data-tip="Edit" aria-label="Edit: <?= $label ?>"><?= icon('edit') ?></button>
+              <button type="button" class="icon-button" data-dialog="rename-dialog" data-id="<?= $id ?>" data-name="<?= $label ?>" data-values="<?= esc(json_encode(['name' => $row['name'], 'was' => $row['label']] + ($list === 'employees' ? ['code' => (string)$row['code']] : []))) ?>" data-tip="Edit" aria-label="Edit: <?= $label ?>"><?= icon('edit') ?></button>
               <button type="button" class="icon-button" data-dialog="merge-dialog" data-id="<?= $id ?>" data-name="<?= $label ?>" data-tip="Merge into another name" aria-label="Merge into another name: <?= $label ?>"><?= icon('merge') ?></button>
               <form method="post"><input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="<?= $shown ? 'hide' : 'show' ?>"><input type="hidden" name="id" value="<?= $id ?>"><button class="icon-button" data-tip="<?= $shown ? 'Hide' : 'Show' ?>" aria-label="<?= $shown ? 'Hide' : 'Show' ?>: <?= $label ?>"><?= icon('power') ?></button></form>
             </div></td>
@@ -327,7 +327,7 @@ function rowData(string $created, int $id, string ...$text): string {
     <dialog id="<?= $dialog ?>" aria-labelledby="<?= $dialog ?>-title">
       <h2 id="<?= $dialog ?>-title"><?= $title ?></h2><?php if ($action === 'rename'): ?><p class="muted" data-who></p><?php endif; ?>
       <form method="post" class="dialog-form">
-        <input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="<?= $action ?>"><?php if ($action === 'rename'): ?><input type="hidden" name="id" value=""><?php endif; ?>
+        <input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="<?= $action ?>"><?php if ($action === 'rename'): ?><input type="hidden" name="id" value=""><input type="hidden" name="was" value=""><?php endif; ?>
         <?= $nameFields ?>
         <div class="dialog-actions"><button type="button" class="button secondary" data-close>Cancel</button><button class="button primary"><?= $button ?></button></div>
       </form>

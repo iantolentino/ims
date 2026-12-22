@@ -1,17 +1,87 @@
 <?php
 require __DIR__.'/../../authentication/common.php';
 require __DIR__.'/../../backend/logo.php';
-$db=db();$setup=(int)$db->query('SELECT COUNT(*) FROM accounts')->fetchColumn()===0;$mode=$_GET['mode']??'login';$error='';$message='';
-if(!empty($_SESSION['timed_out'])){$message='You were signed out after 30 minutes without activity.';unset($_SESSION['timed_out']);}
-if($setup && !isLocalRequest()){http_response_code(403);exit('First-time setup is only available from the server computer.');}
-if($_SERVER['REQUEST_METHOD']==='POST')try{checkCsrf();$action=$_POST['action']??'';$username=trim($_POST['username']??'');$password=$_POST['password']??'';
-if(mb_strlen($username)>50)throw new Exception('Usernames have up to 50 characters.');
-if($action==='register' || $action==='forgot')checkRequestLimit($db,$_SERVER['REMOTE_ADDR']??'');
-if($action==='login'){ $ip=$_SERVER['REMOTE_ADDR']??'';if(loginBlocked($db,$username,$ip)){$q=$db->prepare("SELECT 1 FROM audit_log WHERE ip_address=? AND action='Sign-in blocked' AND created_at>UTC_TIMESTAMP()-INTERVAL ".LOGIN_WINDOW." SECOND LIMIT 1");$q->execute([$ip]);if(!$q->fetchColumn())audit('Sign-in blocked','Username: '.$username); /* once per block, so the log cannot be flooded */ throw new Exception('Too many failed attempts. Try again in 15 minutes.');}$q=$db->prepare('SELECT * FROM accounts WHERE username=?');$q->execute([$username]);$u=$q->fetch(PDO::FETCH_ASSOC);$valid=$u?password_verify($password,$u['password_hash']):!password_hash('unknown',PASSWORD_DEFAULT); /* as slow as a real check, so usernames are not revealed */ if(!$u || !$u['is_active'] || !$valid){$db->prepare('INSERT INTO login_failures(username,ip_address) VALUES(?,?)')->execute([$username,$ip]);audit('Sign-in failed','Username: '.$username);throw new Exception('Incorrect credentials or account not yet active.');}$db->prepare('DELETE FROM login_failures WHERE username=? AND ip_address=?')->execute([$username,$ip]);if(password_needs_rehash($u['password_hash'],PASSWORD_DEFAULT))$db->prepare('UPDATE accounts SET password_hash=? WHERE id=?')->execute([password_hash($password,PASSWORD_DEFAULT),$u['id']]);session_regenerate_id(true);$_SESSION['user_id']=$u['id'];$_SESSION['session_version']=(int)$u['session_version'];audit('Signed in','',$u);header('Location: ../index.php');exit; }
-if($action==='register' || $action==='setup'){if($action==='setup' && !$setup)throw new Exception('Setup is already complete.');$name=trim($_POST['display_name']??'');checkNames($name,$username);checkPassword($password,$username);$q=$db->prepare('INSERT INTO accounts(username,display_name,password_hash,role,is_active) VALUES(?,?,?,?,?)');$taken=false;try{$q->execute([$username,$name,password_hash($password,PASSWORD_DEFAULT),$action==='setup'?'superadmin':'support',$action==='setup'?1:0]);}catch(PDOException $e){if($e->getCode()!=='23000')throw $e;$taken=true;} // same reply either way, so usernames are not revealed
-$message=$action==='setup'?'Super administrator created. Sign in.':'Request received. If the username is available, a super administrator will review it. If you cannot sign in later, contact them.';audit($action==='setup'?'First administrator created':($taken?'Account requested for a taken username':'Account requested'),'Username: '.$username);$setup=false;$mode='login';}
-if($action==='forgot'){if($username!==''){$q=$db->prepare('UPDATE accounts SET reset_requested_at=UTC_TIMESTAMP() WHERE username=?');$q->execute([$username]);audit('Password reset requested','Username: '.$username);}$message='If the account exists, a reset request has been sent to the local administrator. Contact them to reset your password.';$mode='login';}
-}catch(Throwable $e){$error=userMessage($e);$mode=is_string($_POST['action']??null)?$_POST['action']:$mode;}
+$db=db();
+$setup=(int)$db->query('SELECT COUNT(*) FROM accounts')->fetchColumn()===0;
+$mode=$_GET['mode']??'login';
+$error='';
+$message='';
+if(!empty($_SESSION['timed_out'])){
+ $message='You were signed out after 30 minutes without activity.';
+ unset($_SESSION['timed_out']);
+}
+if($setup && !isLocalRequest()){
+ http_response_code(403);
+ exit('First-time setup is only available from the server computer.');
+}
+if($_SERVER['REQUEST_METHOD']==='POST')try{
+ checkCsrf();
+ $action=$_POST['action']??'';
+ $username=trim($_POST['username']??'');
+ $password=$_POST['password']??'';
+ if(mb_strlen($username)>50)throw new Exception('Usernames have up to 50 characters.');
+ if($action==='register' || $action==='forgot')checkRequestLimit($db,$_SERVER['REMOTE_ADDR']??'');
+
+ if($action==='login'){
+  $ip=$_SERVER['REMOTE_ADDR']??'';
+  if(loginBlocked($db,$username,$ip)){
+   $q=$db->prepare("SELECT 1 FROM audit_log WHERE ip_address=? AND action='Sign-in blocked' AND created_at>UTC_TIMESTAMP()-INTERVAL ".LOGIN_WINDOW." SECOND LIMIT 1");
+   $q->execute([$ip]);
+   if(!$q->fetchColumn())audit('Sign-in blocked','Username: '.$username); // once per block, so the log cannot be flooded
+   throw new Exception('Too many failed attempts. Try again in 15 minutes.');
+  }
+  $q=$db->prepare('SELECT * FROM accounts WHERE username=?');
+  $q->execute([$username]);
+  $u=$q->fetch(PDO::FETCH_ASSOC);
+  // An unknown username takes as long as a real check, so usernames are not revealed.
+  $valid=$u?password_verify($password,$u['password_hash']):!password_hash('unknown',PASSWORD_DEFAULT);
+  if(!$u || !$u['is_active'] || !$valid){
+   $db->prepare('INSERT INTO login_failures(username,ip_address) VALUES(?,?)')->execute([$username,$ip]);
+   audit('Sign-in failed','Username: '.$username);
+   throw new Exception('Incorrect credentials or account not yet active.');
+  }
+  $db->prepare('DELETE FROM login_failures WHERE username=? AND ip_address=?')->execute([$username,$ip]);
+  if(password_needs_rehash($u['password_hash'],PASSWORD_DEFAULT))$db->prepare('UPDATE accounts SET password_hash=? WHERE id=?')->execute([password_hash($password,PASSWORD_DEFAULT),$u['id']]);
+  session_regenerate_id(true);
+  $_SESSION['user_id']=$u['id'];
+  $_SESSION['session_version']=(int)$u['session_version'];
+  audit('Signed in','',$u);
+  header('Location: ../index.php');
+  exit;
+ }
+
+ if($action==='register' || $action==='setup'){
+  if($action==='setup' && !$setup)throw new Exception('Setup is already complete.');
+  $name=trim($_POST['display_name']??'');
+  checkNames($name,$username);
+  checkPassword($password,$username);
+  $q=$db->prepare('INSERT INTO accounts(username,display_name,password_hash,role,is_active) VALUES(?,?,?,?,?)');
+  $taken=false;
+  try{
+   $q->execute([$username,$name,password_hash($password,PASSWORD_DEFAULT),$action==='setup'?'superadmin':'support',$action==='setup'?1:0]);
+  }catch(PDOException $e){
+   if($e->getCode()!=='23000')throw $e;
+   $taken=true; // same reply either way, so usernames are not revealed
+  }
+  $message=$action==='setup'?'Super administrator created. Sign in.':'Request received. If the username is available, a super administrator will review it. If you cannot sign in later, contact them.';
+  audit($action==='setup'?'First administrator created':($taken?'Account requested for a taken username':'Account requested'),'Username: '.$username);
+  $setup=false;
+  $mode='login';
+ }
+
+ if($action==='forgot'){
+  if($username!==''){
+   $q=$db->prepare('UPDATE accounts SET reset_requested_at=UTC_TIMESTAMP() WHERE username=?');
+   $q->execute([$username]);
+   audit('Password reset requested','Username: '.$username);
+  }
+  $message='If the account exists, a reset request has been sent to the local administrator. Contact them to reset your password.';
+  $mode='login';
+ }
+}catch(Throwable $e){
+ $error=userMessage($e);
+ $mode=is_string($_POST['action']??null)?$_POST['action']:$mode;
+}
 ?>
 <!doctype html>
 <html lang="en">

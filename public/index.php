@@ -67,11 +67,11 @@ if ($page === 'find') {
     $wanted = mb_strtolower($query);
     $exact = $similar = [];
     foreach ($records as $k => $list) foreach ($list as $r) {
-        if ($wanted !== '' && in_array($wanted, array_map(mb_strtolower(...), [tagOf($k, $r['data']), $r['data']['serial'] ?? '']), true)) $exact[] = "page=$k&view={$r['id']}";
+        if ($wanted !== '' && in_array($wanted, array_map(mb_strtolower(...), [tagOf($k, $r['data']), $r['data']['serial'] ?? '']), true)) $exact[] = ['page' => $k, 'view' => $r['id']];
         elseif (str_contains(searchText($r), $wanted)) $similar[$k] = true;
     }
     // One exact tag opens the record. Otherwise the first list with a match is searched.
-    header('Location: index.php?' . (count($exact) === 1 ? $exact[0] : http_build_query(['page' => $exact ? 'supplies' : array_key_first($similar) ?? 'assets', 'q' => $query])));
+    header('Location: index.php?' . http_build_query(count($exact) === 1 ? $exact[0] : ['page' => $exact[0]['page'] ?? array_key_first($similar) ?? 'assets', 'q' => $query]));
     exit;
 }
 $jobs = jobs($records);

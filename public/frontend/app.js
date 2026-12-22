@@ -288,6 +288,43 @@ document.addEventListener('submit', event => {
 });
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); }); // a page from the Back button may be out of date
 
+// ---- Before people are signed out for being idle ----
+// Typed work is not lost: they can stay signed in, or sign in again in a new tab and go on here.
+const idleDialog = $('#idle-dialog');
+const idleLimit = $('.side').dataset.idle * 1000;
+const WARN_BEFORE = 120000;
+let lastSeen = Date.now(); // when the server last heard from this page
+let idleShown = '';
+function showIdle(state, note = '') {
+  const out = state === 'out';
+  idleShown = state;
+  $('h2', idleDialog).textContent = out ? 'You were signed out' : 'Still working?';
+  $('p', idleDialog).textContent = note || (out ? 'What you typed is still on this page. Sign in again in a new tab, then come back and continue.' : 'You will be signed out in less than 2 minutes, because this page has not been used for a while.');
+  $('a', idleDialog).hidden = !out;
+  $('button', idleDialog).textContent = out ? 'Continue here' : 'Stay signed in';
+  if (!idleDialog.open) idleDialog.showModal();
+}
+function checkIdle() {
+  const left = idleLimit - (Date.now() - lastSeen);
+  const state = left <= 0 ? 'out' : left <= WARN_BEFORE ? 'soon' : '';
+  if (state && state !== idleShown) showIdle(state);
+}
+setInterval(checkIdle, 10000);
+document.addEventListener('visibilitychange', checkIdle); // the computer may have been asleep
+$('button', idleDialog).addEventListener('click', async () => {
+  try {
+    const reply = await fetch('settings.php');
+    if (reply.url.includes('login.php')) return showIdle('out', idleShown === 'out' ? 'You are not signed in yet. Use Sign in, then come back and continue.' : '');
+    if (!reply.ok) throw new Error(reply.status);
+    // A new sign-in has a new form code, so the forms on this page need it too.
+    const code = $('[name=csrf]', new DOMParser().parseFromString(await reply.text(), 'text/html')).value;
+    $$('[name=csrf]').forEach(input => { input.value = code; });
+    lastSeen = Date.now();
+    idleShown = '';
+    idleDialog.close();
+  } catch { showIdle(idleShown, 'The server could not be reached. Check your connection and try again.'); }
+});
+
 function toast(message) {
   $('.toast')?.remove();
   const box = Object.assign(document.createElement('div'), { className: 'toast', textContent: message });

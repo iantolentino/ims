@@ -12,7 +12,7 @@ A PHP and MySQL/MariaDB application for tracking company assets, supplies, and l
 - **Overview:** stock levels by site, assets by category and status, and what needs attention first. Its **To do** tab lists the work that is waiting, and its **Locations** tab shows every site and room, and can record an audit for a whole room.
 - **To do (a tab in Overview):** low stock, renewals, open repairs, ending warranties and overdue audits in one list. Each job is finished on the same page.
 - **Lists:** search, filters, sorting, pagination, CSV exports, and a picture of one record's details. The pencil on each row opens a menu with everything you can do to that record.
-- **Several records at once:** tick the boxes to assign, return, transfer, audit, receive, issue, count, renew, export or delete. Changes are limited to 200 records at a time, and if one is refused none are saved. Records the activity does not fit, such as returning an asset that is already in storage, are skipped and counted.
+- **Several records at once:** tick the boxes to assign, return, transfer, audit, receive, issue, count, renew, export or delete. Changes are limited to 200 records at a time, except audits, and if one is refused none are saved. Records the activity does not fit, such as returning an asset that is already in storage, are skipped and counted.
 - **Search or scan:** type or scan a tag at the top of any page to open that record. Tags are shown as Code 39 barcodes.
 - **Accounts:** local sign-in, registration requests, administrator account creation and activation, password-reset requests, and three roles:
   - **Super administrator:** everything, including accounts, the company logo, activity history, reports and the security log. These are all under Settings.
