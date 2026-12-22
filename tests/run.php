@@ -365,6 +365,10 @@ $today = (new DateTime('now', new DateTimeZone('Asia/Manila')))->format('Y-m-d')
 check('activity report downloads', str_contains($boss->send("backend/report.php?start=$today&end=$today"), 'Adjustment'));
 $pages = ['index.php', 'index.php?page=dashboard&activity=1', 'index.php?page=dashboard&report=1', 'index.php?page=assets', "index.php?page=supplies&view=$ink", 'index.php?page=licenses&new=1', 'settings.php', 'settings.php?tab=account', 'settings.php?tab=accounts', 'settings.php?tab=deleted', 'settings.php?tab=log'];
 foreach ($pages as $page) { $boss->send($page); check("opens $page", $boss->status === 200); }
+$overview = $boss->send('index.php');
+check('overview counts every list', array_map(intval(...), preg_match_all('~class="metric">.*?<strong>(\d+)</strong>~s', $overview, $m) ? $m[1] : []) === array_map(fn($table) => value("SELECT COUNT(*) FROM $table WHERE deleted_at IS NULL"), ['assets', 'supply_stocks', 'licenses']));
+check('overview shows recent activity only to those allowed', str_contains($overview, 'Recent activity') && !str_contains($manager->send('index.php'), 'Recent activity'));
+check('a record that does not exist shows the list', str_contains($boss->send('index.php?page=assets&view=99999'), 'ALL RECORDS'));
 check('daily backup was made', count(glob("$copy/backups/daily-*.sql")) === 1);
 
 echo 'Backup and restore'.PHP_EOL;
