@@ -9,14 +9,17 @@ A PHP and MySQL/MariaDB application for tracking company assets, supplies, and l
 - **Assets:** equipment details, assignment and location fields, status, cost, warranty, notes, and activity history.
 - **Supplies:** quantities and stock movements by location, reorder levels, suppliers, and unit costs.
 - **Licenses and subscriptions:** provider, seats, assignments, cost, billing, renewal, expiry, and document references.
-- **Dashboard:** site summaries, asset status, warranty and audit alerts, low stock, renewals, and recent activity.
-- **Registers:** search, location filters, date sorting, pagination, CSV exports, and an image export for individual record details.
+- **Overview:** stock levels by site, assets by category and status, and what needs attention first. Its **To do** tab lists the work that is waiting, and its **Locations** tab shows every site and room, and can record an audit for a whole room.
+- **To do (a tab in Overview):** low stock, renewals, open repairs, ending warranties and overdue audits in one list. Each job is finished on the same page.
+- **Lists:** search, filters, sorting, pagination, CSV exports, and a picture of one record's details. The pencil on each row opens a menu with everything you can do to that record.
+- **Several records at once:** tick the boxes to assign, return, transfer, audit, receive, issue, count, renew, export or delete. Changes are limited to 200 records at a time, and if one is refused none are saved. Records the activity does not fit, such as returning an asset that is already in storage, are skipped and counted.
+- **Search or scan:** type or scan a tag at the top of any page to open that record. Tags are shown as Code 39 barcodes.
 - **Accounts:** local sign-in, registration requests, administrator account creation and activation, password-reset requests, and three roles:
   - **Super administrator:** everything, including accounts, activity history, reports and the security log.
   - **Admin (managers):** view, add, edit, export, delete and restore records, and manage the shared lists.
   - **Support:** view, add, edit and export records.
 
-Recording an activity also updates the record: Assignment sets the employee and In use, Return clears the employee and sets In storage, Transfer sets the site and room, Repair sets Under repair, and license Assignment and Renewal set the seats and dates. Supply movements update the quantity, and are the only way to change it after the item is added. An item's SKU, name and category are shared by every site that stocks it. If a record changed after you opened its edit form, saving is refused so nobody's work is overwritten. Employees, sites, departments, categories and suppliers are lists that grow as you type new names. Admins can rename, merge or hide them under **Settings → Lists**, and give employees a number when two people share a name. An asset in storage cannot have an employee, and an asset in use needs an employee, department or room.
+Recording an activity also updates the record: **Assign** sets the employee and In use, **Return** clears the employee and sets In storage, **Transfer** sets the site and room, **Send for repair** sets Under repair, and for licenses **Change seats used** and **Renew** set the seats and dates. Supply movements update the quantity, and are the only way to change it after the item is added. An item's SKU, name and category are shared by every site that stocks it. If a record changed after you opened its edit form, saving is refused so nobody's work is overwritten. Employees, sites, departments, categories and suppliers are lists that grow as you type new names. Admins can rename, merge or hide them under **Settings → Lists**, and give employees a number when two people share a name. An asset in storage cannot have an employee, and an asset in use needs an employee, department or room.
 
 ## Requirements
 
@@ -81,7 +84,7 @@ Every table and column is explained in the [database guide](docs/database.md).
 
 ## Exporting data
 
-Select **Export Data** in a register to export all active records or records created within an inclusive date range. CSV files open in Excel; timestamps and date ranges use Philippine time. Date-range exports contain the records' current details, not a historical snapshot. Deleted records are excluded. The separate activity report uses activity dates rather than record creation dates.
+Select **Export** in a list to export all active records or records created within an inclusive date range, or tick records first to export only those. CSV files open in Excel; timestamps and date ranges use Philippine time. Date-range exports contain the records' current details, not a historical snapshot. Deleted records are excluded. The separate export under **Activity** uses activity dates rather than record creation dates.
 
 ## Tests
 
@@ -95,8 +98,8 @@ This checks sign-in, roles, accounts, passwords, saving, stock, exports, and del
 
 ```text
 public/            The only folder the web server serves: pages, exports, CSS and JavaScript
-frontend/          Shared sidebar and login background
-backend/           Reading and saving records, backup, demo data and import
+frontend/          Page templates (pages/), shared parts, the menu and top bar, and the login background
+backend/           Reading records (records.php), checking and saving changes (changes.php), To do rules (todo.php), backup, demo data and import
 docs/              Database guide and design
 authentication/    Session and permission checks
 database/          Database connection, setup command and numbered migrations

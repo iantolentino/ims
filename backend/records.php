@@ -11,11 +11,17 @@ const COLUMNS = [
     'licenses' => ['name' => 'name', 'provider' => 'provider_id', 'location' => 'site_id', 'seats' => 'seats_total', 'assigned' => 'seats_assigned', 'assignments' => 'assignment_notes', 'cost' => 'cost', 'frequency' => 'billing_frequency', 'renewal' => 'renews_on', 'expiry' => 'expires_on', 'documents' => 'document_reference', 'notes' => 'notes'],
 ];
 const TABLES = ['assets' => 'assets', 'supplies' => 'supply_stocks', 'licenses' => 'licenses'];
+const KIND_NAMES = ['assets' => ['asset', 'assets'], 'supplies' => ['supply', 'supplies'], 'licenses' => ['license', 'licenses']];
 const EVENT_LINKS = ['assets' => 'asset_id', 'supplies' => 'supply_stock_id', 'licenses' => 'license_id'];
 const ITEM_FIELDS = ['sku', 'name', 'category']; // of a supply: these describe the item, so all its sites share them
 const LISTS = ['category' => 'categories', 'department' => 'departments', 'site' => 'sites', 'location' => 'sites', 'supplier' => 'suppliers', 'provider' => 'suppliers', 'employee' => 'employees'];
 const MONEY_FIELDS = ['unit_cost', 'purchase_cost', 'cost'];
 const WHEN_BLANK = ['quantity' => 0, 'assigned' => 0, 'status' => 'In storage']; // other blank fields are saved as NULL
+
+function counted(int $n, string $one, string $many): string { return number_format($n) . ' ' . ($n === 1 ? $one : $many); }
+// The number on the label: asset ID or SKU. Licenses have none.
+function tagOf(string $kind, array $data): string { return match ($kind) { 'assets' => $data['asset_id'], 'supplies' => $data['sku'], 'licenses' => '' }; }
+function recordName(string $kind, array $data): string { $tag = tagOf($kind, $data); return $data['name'] . ($tag !== '' ? " ($tag)" : ''); }
 
 function nameColumn(string $list): string { return $list === 'employees' ? 'full_name' : 'name'; }
 // The name as shown. Employees with a number get it added, for example: Ana Santos (E-012).
@@ -149,7 +155,7 @@ function addEvent(PDO $db, string $kind, int $id, string $type, string $detail, 
 }
 
 // Every event with the record it belongs to. Add WHERE, ORDER BY and LIMIT.
-const EVENT_SQL = "SELECT e.id,e.event_type AS type,e.detail,e.actor_name AS actor,e.created_at,
+const EVENT_SQL = "SELECT e.id,e.event_type AS type,e.detail,e.actor_name AS actor,e.created_at,e.quantity_before,e.quantity_after,
     CASE WHEN e.asset_id IS NOT NULL THEN 'assets' WHEN e.supply_stock_id IS NOT NULL THEN 'supplies' ELSE 'licenses' END AS kind,
     COALESCE(e.asset_id,e.supply_stock_id,e.license_id) AS record_id, COALESCE(a.name,i.name,l.name) AS name, COALESCE(a.asset_code,i.sku,p.name) AS ref,
     COALESCE(a.deleted_at,s.deleted_at,l.deleted_at) AS deleted_at

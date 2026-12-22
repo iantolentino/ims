@@ -108,7 +108,7 @@ function add(Browser $b, string $kind, array $fields): int {
 }
 function act(Browser $b, string $kind, int $id, string $type, array $fields = []): string {
     $page = "index.php?page=$kind&view=$id";
-    return $b->send($page, ['event_type' => $type, 'detail' => 'test'] + $fields + $b->hidden($page, 'event'));
+    return $b->send($page, ['event_type' => $type] + $fields + ['detail' => 'test'] + $b->hidden($page, 'event'));
 }
 function move(Browser $b, int $id, string $type, string $amount): void {
     $page = "index.php?page=supplies&view=$id";
@@ -227,7 +227,7 @@ echo 'Status and employee agree'.PHP_EOL;
 check('in storage with an employee is refused', add($helper, 'assets', ['asset_id' => 'E1', 'name' => 'x', 'status' => 'In storage', 'employee' => 'Ana']) === 0);
 check('in use with nobody and nowhere is refused', add($helper, 'assets', ['asset_id' => 'E1', 'name' => 'x', 'status' => 'In use']) === 0);
 check('in use by a department is allowed', add($helper, 'assets', ['asset_id' => 'E1', 'name' => 'Shared printer', 'status' => 'In use', 'department' => 'IT']) > 0);
-$audits = fn() => preg_match_all('/data-alert-type=/', $boss->send('index.php'));
+$audits = fn() => preg_match_all('/data-group="(?:Audits|Warranties)"/', $boss->send('index.php?page=todo'));
 $before = $audits();
 add($helper, 'assets', ['asset_id' => 'E2', 'name' => 'Old phone', 'status' => 'Retired', 'warranty' => '2020-01-01']);
 check('retired assets ask for no audit or warranty', $before > 0 && $audits() === $before);
@@ -302,7 +302,7 @@ $before = (int)field('supplies', $ink, 'quantity');
 $helper->send($page, $form);
 $helper->send($page, $form);
 check('one delivery is counted once', (int)field('supplies', $ink, 'quantity') === $before + 10);
-check('the second click still shows success', str_contains($helper->send($page), 'Activity saved successfully.'));
+check('the second click still shows success', str_contains($helper->send($page), 'Receive saved for Ink bottle (S1).'));
 $page = 'index.php?page=licenses&new=1';
 $form = ['name' => 'Twice', 'provider' => 'x'] + $helper->hidden($page);
 $helper->send($page, $form);
@@ -317,8 +317,69 @@ check('saving an edit twice is not an error', str_contains($helper->location, "v
 echo 'Refused activity keeps what was typed'.PHP_EOL;
 $page = "index.php?page=supplies&view=$ink";
 $reply = $helper->send($page, ['event_type' => 'Issue', 'amount' => '9999', 'detail' => 'My long note'] + $helper->hidden($page, 'event'));
-check('details, type and quantity are kept', str_contains($reply, 'My long note</textarea>') && str_contains($reply, '<option selected>Issue') && str_contains($reply, 'value="9999"'));
-check('the form stays open', str_contains($reply, '<details class="activity-entry" open'));
+check('details, type and quantity are kept', str_contains($reply, 'My long note</textarea>') && str_contains($reply, 'name="event_type" value="Issue"') && str_contains($reply, 'value="9999"'));
+check('the form stays open', str_contains($reply, 'data-open="Issue"') && str_contains($reply, 'Not enough stock'));
+
+echo 'Several records at once'.PHP_EOL;
+$bulk = fn(Browser $b, string $kind, array $ids, string $type, array $fields = []) => $b->send("index.php?page=$kind", ['action' => 'bulk', 'event_type' => $type, 'ids' => implode(',', $ids), 'id' => ''] + $fields + $b->hidden("index.php?page=$kind&view=$ids[0]", 'event'));
+$told = fn(Browser $b, string $text) => str_contains($b->send('index.php'), $text);
+$set = array_map(fn($n) => add($helper, 'assets', ['asset_id' => "M$n", 'name' => "Monitor $n", 'site' => 'Main']), [1, 2, 3]);
+$of = fn(string $name) => array_map(fn($id) => field('assets', $id, $name), $set);
+$bulk($helper, 'assets', array_slice($set, 0, 2), 'Assignment', ['employee' => 'Benjamin']);
+check('several assets are assigned together', $told($helper, 'Assign saved for 2 assets.') && $of('employee') === ['Benjamin', 'Benjamin', ''] && $of('status') === ['In use', 'In use', 'In storage']);
+$bulk($helper, 'assets', $set, 'Return');
+check('records it does not fit are skipped and counted', $told($helper, 'Return saved for 2 assets. Skipped 1') && $of('status') === array_fill(0, 3, 'In storage'));
+check('and nothing is saved if it fits none', str_contains($bulk($helper, 'assets', $set, 'Return'), 'does not fit any'));
+$bulk($helper, 'assets', $set, 'Transfer', ['site' => 'North', 'room' => '7']);
+check('several assets are moved together', $of('site') === ['North', 'North', 'North'] && $of('room') === ['7', '7', '7']);
+$bulk($helper, 'assets', $set, 'Audit');
+check('each one has its own history', value('SELECT COUNT(*) FROM events WHERE event_type=\'Audit\' AND asset_id IN ('.implode(',', $set).')') === 3);
+$stocks = [$ink, $second];
+$held = fn() => array_map(fn($id) => (int)field('supplies', $id, 'quantity'), $stocks);
+$before = $held();
+$form = ['action' => 'bulk', 'event_type' => 'Receive', 'ids' => implode(',', $stocks), 'amounts' => [$ink => '5', $second => '6']] + $helper->hidden("index.php?page=supplies&view=$ink", 'event');
+$helper->send('index.php?page=supplies', $form);
+$helper->send('index.php?page=supplies', $form);
+check('each supply gets its own quantity, once', $held() === [$before[0] + 5, $before[1] + 6]);
+$before = $held();
+$reply = $bulk($helper, 'supplies', $stocks, 'Issue', ['amounts' => [$ink => '1', $second => '9999']]);
+check('one refused quantity undoes them all and is named', $held() === $before && str_contains($reply, 'Ink bottle (S1): Not enough stock') && str_contains($reply, 'data-open="Issue"') && str_contains($reply, '9999'));
+check('a missing quantity is refused', str_contains($bulk($helper, 'supplies', $stocks, 'Receive', ['amounts' => [$ink => '1']]), 'Enter a whole quantity') && $held() === $before);
+$bulk($helper, 'supplies', $stocks, 'Adjustment', ['amounts' => [$ink => $before[0], $second => $before[1]]]);
+check('several supplies are counted together', $told($helper, 'Count saved for 2 supplies.') && $held() === $before);
+$bulk($helper, 'licenses', [$plan], 'Renewal', ['renewal' => '2029-01-01']);
+check('licenses can be renewed from a selection', field('licenses', $plan, 'renewal') === '2029-01-01' && field('licenses', $plan, 'expiry') === '2027-01-31');
+check('repairs are recorded one at a time', str_contains($bulk($helper, 'assets', $set, 'Repair'), 'Choose an activity') && $of('status') === array_fill(0, 3, 'In storage'));
+$gone = fn() => value('SELECT COUNT(*) FROM assets WHERE deleted_at IS NOT NULL AND id IN ('.implode(',', $set).')');
+check('support cannot delete a selection', str_contains($bulk($helper, 'assets', $set, 'Delete'), 'do not have permission') && $gone() === 0);
+check('one missing record stops the whole delete', str_contains($bulk($manager, 'assets', [...$set, 99999], 'Delete'), 'nothing was saved') && $gone() === 0);
+check('no more than 200 at a time', str_contains($bulk($manager, 'assets', [...$set, ...range(1000, 1200)], 'Delete'), 'up to 200') && $gone() === 0);
+$form = $helper->hidden("index.php?page=assets&view=$set[0]", 'event');
+foreach (['', '1;2', 'x', ['1']] as $ids) check('ids sent as '.json_encode($ids).' are refused', str_contains($helper->send('index.php', ['action' => 'bulk', 'event_type' => 'Audit', 'ids' => $ids] + $form), 'Select at least one'));
+$rows = explode("\n", trim($helper->send("backend/export.php?kind=assets&ids=$set[0],$set[2]")));
+check('an export of a selection has only those', count($rows) === 3 && value("SELECT COUNT(*) FROM audit_log WHERE action LIKE '%xport%' AND detail LIKE '%2 selected%'") === 1);
+$helper->send('backend/export.php?kind=assets&ids=1%20OR%201');
+check('an export with bad ids is refused', $helper->status === 400);
+$bulk($manager, 'assets', $set, 'Delete');
+check('admin can delete a selection', $gone() === 3);
+
+echo 'Search and To do'.PHP_EOL;
+$go = function (string $q) use ($helper): string { $helper->send('index.php?page=find&q='.rawurlencode($q)); return $helper->location; };
+check('a tag opens its record', str_ends_with($go('d1'), "view=$desk"));
+check('an item at several sites opens the list', str_contains($go('S1'), 'page=supplies') && !str_contains($go('S1'), 'view='));
+check('a person opens the assets they hold', str_contains($go('Ana (E2)'), 'page=assets'));
+check('search text is shown safely', !str_contains($helper->send('index.php?page=assets&q=%22%3E%3Cb%3Ehi'), '"><b>hi'));
+$low = add($helper, 'supplies', ['sku' => 'T1', 'name' => 'Tape', 'location' => 'Main', 'quantity' => '1', 'reorder' => '5']);
+$page = "index.php?page=todo&group=Reorder&job=supplies-$low-Reorder";
+$tabs = $helper->send('index.php?page=todo');
+check('To do is a tab of the Overview, not in the side menu', preg_match('~<nav class="side".*?</nav>~s', $tabs, $m) && !str_contains($m[0], 'page=todo') && preg_match('~>\d+ to do<~', $m[0]) && preg_match('~<nav class="tabs".*?</nav>~s', $tabs, $m) && str_contains($m[0], 'page=todo" aria-current'));
+check('low stock is on the To do list', str_contains($helper->send($page), '1 left, reorder at 5'));
+$helper->send($page, ['amount' => '20', 'detail' => ''] + $helper->hidden($page, 'event'));
+check('finishing a job returns to the list without it', str_contains($helper->location, 'page=todo') && field('supplies', $low, 'quantity') === '21' && !str_contains($helper->send('index.php?page=todo&group=Reorder'), "supplies-$low-Reorder"));
+check('a note is optional', value("SELECT detail FROM events WHERE supply_stock_id=$low AND event_type='Receive'") === 'Received (quantity: 1 → 21)');
+check('but a license note is not', str_contains(act($helper, 'licenses', $plan, 'Note', ['detail' => ' ']), 'Write the note first'));
+$helper->send('index.php?page=nothing');
+check('an unknown page shows the overview', $helper->status === 200);
 
 echo 'Accounts'.PHP_EOL;
 $id = value("SELECT id FROM accounts WHERE username='helper'");
@@ -407,12 +468,14 @@ $rows = array_map(fn($line) => str_getcsv($line, ',', '"', ''), explode("\n", tr
 check('export opens as a table and formulas are made safe', $rows[1][3] === "'=1+1" && $rows[1][18] === 'say "hi", C:\\');
 $today = (new DateTime('now', new DateTimeZone('Asia/Manila')))->format('Y-m-d');
 check('activity report downloads', str_contains($boss->send("backend/report.php?start=$today&end=$today"), 'Adjustment'));
-$pages = ['index.php', 'index.php?page=dashboard&activity=1', 'index.php?page=dashboard&report=1', 'index.php?page=assets', "index.php?page=supplies&view=$ink", 'index.php?page=licenses&new=1', 'settings.php', 'settings.php?tab=account', 'settings.php?tab=accounts', 'settings.php?tab=lists', 'settings.php?tab=deleted', 'settings.php?tab=log'];
+$pages = ['index.php', 'index.php?tab=locations', 'index.php?tab=locations&site=Main', 'index.php?page=todo', 'index.php?page=activity', 'index.php?page=activity&p=99', 'index.php?page=assets', "index.php?page=supplies&view=$ink", 'index.php?page=licenses&new=1', 'settings.php', 'settings.php?tab=account', 'settings.php?tab=accounts', 'settings.php?tab=lists', 'settings.php?tab=deleted', 'settings.php?tab=log'];
 foreach ($pages as $page) { $boss->send($page); check("opens $page", $boss->status === 200); }
 $overview = $boss->send('index.php');
-check('overview counts every list', array_map(intval(...), preg_match_all('~class="metric">.*?<strong>(\d+)</strong>~s', $overview, $m) ? $m[1] : []) === array_map(fn($table) => value("SELECT COUNT(*) FROM $table WHERE deleted_at IS NULL"), ['assets', 'supply_stocks', 'licenses']));
-check('overview shows recent activity only to those allowed', str_contains($overview, 'Recent activity') && !str_contains($manager->send('index.php'), 'Recent activity'));
-check('a record that does not exist shows the list', str_contains($boss->send('index.php?page=assets&view=99999'), 'ALL RECORDS'));
+check('overview counts every list', array_map(intval(...), preg_match_all('~<small>(?:Assets|Licenses|Units in stock)</small><strong>([\d,]+)</strong>~', $overview, $m) ? str_replace(',', '', $m[1]) : []) === array_map(fn($sql) => (int)value($sql), ['SELECT SUM(quantity) FROM supply_stocks WHERE deleted_at IS NULL', 'SELECT COUNT(*) FROM assets WHERE deleted_at IS NULL', 'SELECT COUNT(*) FROM licenses WHERE deleted_at IS NULL']));
+$manager->send('index.php?page=activity');
+check('activity is only for super administrators', $manager->status === 403 && str_contains($overview, 'page=activity') && !str_contains($manager->send('index.php'), 'page=activity'));
+check('an open record shows its ID and status once', substr_count(explode('</aside>', explode('<aside class="drawer"', $boss->send("index.php?page=assets&view=$asset"))[1])[0], '>A1<') === 1 && substr_count(explode('</aside>', explode('<aside class="drawer"', $boss->send("index.php?page=assets&view=$asset"))[1])[0], 'class="badge') === 1);
+check('a record that does not exist shows the list', str_contains($boss->send('index.php?page=assets&view=99999'), 'class="records"'));
 check('daily backup was made', count(glob("$copy/backups/daily-*.sql")) === 1);
 
 echo 'Findings from the project audit'.PHP_EOL;
@@ -421,7 +484,7 @@ $shared = add($helper, 'assets', ['asset_id' => 'F1', 'name' => 'Kiosk', 'status
 check('a transfer cannot leave an asset in use with nobody and nowhere', str_contains(act($helper, 'assets', $shared, 'Transfer', ['site' => 'Main', 'room' => '']), 'needs an employee') && field('assets', $shared, 'room') === '5');
 check('a merge is in the history of each record it moved', value("SELECT COUNT(*) FROM events WHERE asset_id=$typo AND detail='Names merged (Site: Nroth → North)'") === 1);
 insertRow($db, 'events', ['asset_id' => $shared, 'event_type' => 'Audit', 'detail' => 'Early audit', 'actor_name' => 'Test', 'created_at' => '2020-01-01 22:00:00']);
-check('times are Philippine time', str_contains($boss->send('index.php'), 'Last audit: 2020-01-02') && str_contains($boss->send("index.php?page=assets&view=$shared"), 'Jan 2, 2020 6:00 AM'));
+check('times are Philippine time', str_contains($boss->send('index.php?page=todo'), 'Last audit Jan 2, 2020') && str_contains($boss->send("index.php?page=assets&view=$shared"), 'Jan 2, 2020 6:00 AM'));
 add($helper, 'assets', ['asset_id' => 'F2', 'name' => 'PEÑA laptop']);
 check('search text handles capital Ñ', str_contains($helper->send('index.php?page=assets'), 'peña laptop'));
 $db->exec('DELETE FROM login_failures');

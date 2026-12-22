@@ -143,7 +143,7 @@ One company: a supplier of assets or supplies, or a license provider.
 
 One physical item.
 
-**Written by:** `public/index.php` through `backend/records.php`.
+**Written by:** `public/index.php` through `backend/changes.php`.
 
 | Column | Type | Required | Meaning | Personal data |
 |---|---|---|---|---|
@@ -191,7 +191,7 @@ One kind of supply. All sites that stock it share this row.
 
 How many of one item are at one site. One row in the Supplies list.
 
-**Written by:** `public/index.php` through `backend/records.php`.
+**Written by:** `public/index.php` through `backend/changes.php`.
 
 | Column | Type | Required | Meaning | Personal data |
 |---|---|---|---|---|
@@ -213,7 +213,7 @@ How many of one item are at one site. One row in the Supplies list.
 
 One software license or subscription.
 
-**Written by:** `public/index.php` through `backend/records.php`.
+**Written by:** `public/index.php` through `backend/changes.php`.
 
 | Column | Type | Required | Meaning | Personal data |
 |---|---|---|---|---|
