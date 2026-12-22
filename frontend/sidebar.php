@@ -13,6 +13,7 @@ function navIcon(string $name): string {
         'edit' => '<path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19l-4 1zM14.5 6.5l3 3"/>',
         'delete' => '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>',
         'role' => '<circle cx="9" cy="8" r="4"/><path d="M2 20c0-4 3-6 7-6 1 0 2 .1 2.8.4M14 18l2.5 2.5L21 16"/>',
+        'merge' => '<path d="M6 4v4a4 4 0 0 0 4 4h8M6 20v-4a4 4 0 0 1 4-4M15 9l3 3-3 3"/>',
         'power' => '<path d="M12 3v9M6.4 6.4a8 8 0 1 0 11.2 0"/>',
         'restore' => '<path d="M4 10h10a5 5 0 0 1 0 10h-3M8 6l-4 4 4 4"/>',
         'logout' => '<path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M16 8l4 4-4 4M20 12H9"/>',

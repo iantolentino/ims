@@ -1,8 +1,8 @@
 <?php
 require __DIR__.'/../authentication/guard.php';
-require_once __DIR__.'/../backend/records.php';
+require_once __DIR__.'/../backend/lists.php';
 $tabs = ['account' => 'My account'];
-$restricted = ['accounts' => ['Accounts', 'manage_accounts'], 'deleted' => ['Deleted records', 'delete_records'], 'log' => ['Security log', 'view_logs']];
+$restricted = ['lists' => ['Lists', 'manage_lists'], 'accounts' => ['Accounts', 'manage_accounts'], 'deleted' => ['Deleted records', 'delete_records'], 'log' => ['Security log', 'view_logs']];
 foreach ($restricted as $key => [$label, $permission]) if (can($user, $permission)) $tabs[$key] = $label;
 $tab = $_GET['tab'] ?? 'account';
 if (is_string($tab) && isset($restricted[$tab]) && !isset($tabs[$tab])) { http_response_code(403); exit('You do not have access to this page.'); }
@@ -38,13 +38,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'account') try {
     $error = userMessage($e);
 }
 
+$list = $_GET['list'] ?? 'employees';
+if (!is_string($list) || !isset(LIST_TITLES[$list])) $list = 'employees';
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'lists') try {
+    checkCsrf();
+    $text = fn(string $key): string => is_string($_POST[$key] ?? null) ? trim($_POST[$key]) : '';
+    $id = (int)$text('id');
+    $message = saveTogether($db, fn() => match ($text('action')) {
+        'add' => saveListName($db, $list, 0, $text('name'), $text('code')),
+        'rename' => saveListName($db, $list, $id ?: throw new Exception('That name was not found.'), $text('name'), $text('code')),
+        'hide', 'show' => showListName($db, $list, $id, $text('action') === 'show'),
+        'merge' => mergeListNames($db, $list, $id, (int)$text('into')),
+        default => throw new Exception('Invalid action.'),
+    });
+} catch (Throwable $e) {
+    $error = userMessage($e);
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'accounts') try {
     checkCsrf();
     $action = $_POST['action'] ?? '';
     $id = (int)($_POST['id'] ?? 0);
     $pass = $_POST['password'] ?? '';
     $role = $_POST['role'] ?? '';
-    if (!in_array($action, ['create', 'activate', 'reset', 'role', 'deactivate'], true)) throw new Exception('Invalid action.');
+    if (!in_array($action, ['create', 'activate', 'reset', 'role', 'deactivate', 'reject'], true)) throw new Exception('Invalid action.');
     if (in_array($action, ['create', 'role'], true) && !in_array($role, ['support', 'admin'], true)) throw new Exception('Choose Admin or Support.');
     if ($action === 'create') {
         $name = trim($_POST['name'] ?? '');
@@ -74,6 +91,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'accounts') try {
                 $db->prepare('UPDATE accounts SET is_active=1,disabled_at=NULL WHERE id=?')->execute([$id]);
                 audit('Account activated', $label);
                 return 'Account activated.';
+            case 'reject':
+                $q = $db->prepare('DELETE FROM accounts WHERE id=? AND is_active=0 AND disabled_at IS NULL'); // only requests nobody approved
+                $q->execute([$id]);
+                if (!$q->rowCount()) throw new Exception('Only account requests can be rejected. Deactivate the account instead.');
+                audit('Account request rejected', $label);
+                return 'Request rejected and removed.';
             case 'reset':
                 $db->prepare('UPDATE accounts SET password_hash=?,reset_requested_at=NULL,session_version=session_version+1 WHERE id=?')->execute([$hash, $id]);
                 audit('Password reset', $label);
@@ -93,6 +116,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'accounts') try {
 }
 
 $accounts = $tab === 'accounts' ? $db->query('SELECT id,username,display_name,role,is_active AS active,reset_requested_at AS reset_requested,disabled_at FROM accounts ORDER BY id DESC')->fetchAll(PDO::FETCH_ASSOC) : [];
+$names = $tab === 'lists' ? listRows($db, $list) : [];
 $deleted = $tab === 'deleted' ? deletedRecords($db) : [];
 const LOG_BATCH = 500; // sent to the browser at once, which then shows as many as fit
 $entries = [];
@@ -122,9 +146,6 @@ $active = 'settings';
 $isList = $tab !== 'account';
 $failedCreate = $error !== '' && ($_POST['action'] ?? '') === 'create';
 $typed = fn(string $key): string => $failedCreate && is_string($_POST[$key] ?? null) ? $_POST[$key] : '';
-function philippineTime(string $utc): string {
-    return (new DateTimeImmutable($utc, new DateTimeZone('UTC')))->setTimezone(new DateTimeZone('Asia/Manila'))->format('M j, Y g:i A');
-}
 function rowData(string $created, int $id, string ...$text): string {
     return ' data-search="' . esc(mb_strtolower(implode(' ', $text))) . '" data-created="' . esc($created) . '" data-id="' . $id . '"';
 }
@@ -183,14 +204,16 @@ function rowData(string $created, int $id, string ...$text): string {
     <section class="panel register">
       <div class="panelhead">
         <div>
-          <h2><?= esc($tabs[$tab]) ?> <span class="count"><?= $tab === 'log' ? $logTotal : count($tab === 'accounts' ? $accounts : $deleted) ?></span></h2>
-          <p class="muted"><?= ['accounts' => 'People who can sign in, and what they can do.', 'deleted' => 'Deleted records are kept here and can be restored.', 'log' => 'Sign-ins, account changes and exports. Record changes are under Overview.'][$tab] ?></p>
+          <h2><?= esc($tabs[$tab]) ?> <span class="count"><?= $tab === 'log' ? $logTotal : count(['accounts' => $accounts, 'lists' => $names, 'deleted' => $deleted][$tab]) ?></span></h2>
+          <p class="muted"><?= ['accounts' => 'People who can sign in, and what they can do.', 'lists' => 'Names suggested in forms. Renaming one updates every record that uses it.', 'deleted' => 'Deleted records are kept here and can be restored.', 'log' => 'Sign-ins, exports, and changes to accounts and lists. Record changes are under Overview.'][$tab] ?></p>
         </div>
         <div class="toolbar">
           <?php if ($logPage > 1): ?><a class="button secondary" href="settings.php?tab=log&amp;q=<?= urlencode($logSearch) ?>&amp;p=<?= $logPage - 1 ?>">Newer entries</a><?php endif; ?>
           <?php if ($logPage < $logPages): ?><a class="button secondary" href="settings.php?tab=log&amp;q=<?= urlencode($logSearch) ?>&amp;p=<?= $logPage + 1 ?>">Older entries</a><?php endif; ?>
           <?php if ($tab === 'log'): ?><form><input type="hidden" name="tab" value="log"><input name="q" type="search" maxlength="100" value="<?= esc($logSearch) ?>" placeholder="Search, then press Enter" aria-label="Search the whole log"></form>
           <?php else: ?><input id="search" type="search" placeholder="Search…" aria-label="Search this list"><?php endif; ?>
+          <?php if ($tab === 'lists'): ?><form><input type="hidden" name="tab" value="lists"><select name="list" id="list-choice" aria-label="Which list"><?php foreach (LIST_TITLES as $key => $title): ?><option value="<?= $key ?>"<?= $key === $list ? ' selected' : '' ?>><?= esc($title) ?></option><?php endforeach; ?></select><noscript><button class="button secondary">Show</button></noscript></form>
+          <button type="button" class="button primary" data-dialog="add-name-dialog">＋ &nbsp; Add name</button><?php endif; ?>
           <?php if ($tab === 'accounts'): ?><button type="button" class="button primary" data-dialog="create-dialog">＋ &nbsp; Add account</button><?php endif; ?>
         </div>
       </div>
@@ -210,7 +233,25 @@ function rowData(string $created, int $id, string ...$text): string {
               <button type="button" class="icon-button" data-dialog="reset-dialog" data-id="<?= $id ?>" data-name="<?= $name ?>" data-tip="Reset password" aria-label="Reset password: <?= $name ?>"><?= navIcon('licenses') ?></button>
               <?php $next = $account['active'] ? ['deactivate', 'Deactivate', ' delete'] : ['activate', $account['disabled_at'] ? 'Reactivate' : 'Activate', '']; ?>
               <form method="post"<?= $account['active'] ? ' data-confirm="Deactivate ' . $name . '? They will be signed out."' : '' ?>><input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="<?= $next[0] ?>"><input type="hidden" name="id" value="<?= $id ?>"><button class="icon-button<?= $next[2] ?>" data-tip="<?= $next[1] ?>" aria-label="<?= $next[1] ?>: <?= $name ?>"><?= navIcon('power') ?></button></form>
+              <?php if ($status === 'Pending'): ?><form method="post" data-confirm="Reject the request from <?= $name ?>? It will be removed."><input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="reject"><input type="hidden" name="id" value="<?= $id ?>"><button class="icon-button delete" data-tip="Reject" aria-label="Reject: <?= $name ?>"><?= navIcon('delete') ?></button></form><?php endif; ?>
             </div><?php endif; ?></td>
+          </tr>
+        <?php endforeach; ?>
+        </tbody>
+      <?php elseif ($tab === 'lists'): ?>
+        <thead><tr><th>Name</th><?php if ($list === 'employees'): ?><th>Employee number</th><?php endif; ?><th>Used by</th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody>
+        <?php foreach ($names as $i => $row): $id = $row['id']; $label = esc($row['label']); $shown = (bool)$row['is_active']; ?>
+          <tr<?= rowData('', count($names) - $i, $row['label'], $shown ? 'Shown' : 'Hidden') ?>>
+            <td class="stacked"><strong><?= esc($row['name']) ?></strong></td>
+            <?php if ($list === 'employees'): ?><td><?= esc($row['code'] ?? '—') ?></td><?php endif; ?>
+            <td><?= $row['uses'] ?> <?= $row['uses'] === 1 ? 'record' : 'records' ?></td>
+            <td><span class="badge <?= $shown ? 'green' : 'grey' ?>"><?= $shown ? 'Shown' : 'Hidden' ?></span></td>
+            <td class="actions"><div class="row-actions">
+              <button type="button" class="icon-button" data-dialog="rename-dialog" data-id="<?= $id ?>" data-name="<?= $label ?>" data-values="<?= esc(json_encode(['name' => $row['name']] + ($list === 'employees' ? ['code' => (string)$row['code']] : []))) ?>" data-tip="Edit" aria-label="Edit: <?= $label ?>"><?= navIcon('edit') ?></button>
+              <button type="button" class="icon-button" data-dialog="merge-dialog" data-id="<?= $id ?>" data-name="<?= $label ?>" data-tip="Merge into another name" aria-label="Merge into another name: <?= $label ?>"><?= navIcon('merge') ?></button>
+              <form method="post"><input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="<?= $shown ? 'hide' : 'show' ?>"><input type="hidden" name="id" value="<?= $id ?>"><button class="icon-button" data-tip="<?= $shown ? 'Hide' : 'Show' ?>" aria-label="<?= $shown ? 'Hide' : 'Show' ?>: <?= $label ?>"><?= navIcon('power') ?></button></form>
+            </div></td>
           </tr>
         <?php endforeach; ?>
         </tbody>
@@ -240,6 +281,7 @@ function rowData(string $created, int $id, string ...$text): string {
         </tbody>
       <?php endif; ?>
       </table>
+      <?php if ($tab === 'lists' && !$names): ?><div class="empty">No names yet. They are added as you type them in forms.</div><?php endif; ?>
       <?php if ($tab === 'deleted' && !$deleted): ?><div class="empty">No deleted records.</div><?php endif; ?>
       <?php if ($tab === 'log' && !$entries): ?><div class="empty">Nothing in the log matches your search. <a class="textlink" href="settings.php?tab=log">Show all entries</a></div><?php endif; ?>
       <div id="no-results" class="empty" hidden>Nothing matches your search.</div></div>
@@ -247,6 +289,27 @@ function rowData(string $created, int $id, string ...$text): string {
     </section>
   <?php endif; ?>
 
+  <?php if ($tab === 'lists'): $nameFields = '<label>Name<input name="name" maxlength="' . ($list === 'employees' ? 140 : 200) . '" required></label>' . ($list === 'employees' ? '<label>Employee number (optional)<input name="code" maxlength="50" autocomplete="off"><small class="muted">Needed when two people have the same name.</small></label>' : ''); ?>
+    <?php foreach (['add' => ['add-name-dialog', 'Add name', 'Add name'], 'rename' => ['rename-dialog', 'Edit name', 'Save']] as $action => [$dialog, $title, $button]): ?>
+    <dialog id="<?= $dialog ?>" class="report-dialog" aria-labelledby="<?= $dialog ?>-title">
+      <h2 id="<?= $dialog ?>-title"><?= $title ?></h2><?php if ($action === 'rename'): ?><p class="muted" data-who></p><?php endif; ?>
+      <form method="post" class="dialog-form">
+        <input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="<?= $action ?>"><?php if ($action === 'rename'): ?><input type="hidden" name="id" value=""><?php endif; ?>
+        <?= $nameFields ?>
+        <div class="dialog-actions"><button class="button primary"><?= $button ?></button><button type="button" class="button secondary" data-close>Cancel</button></div>
+      </form>
+    </dialog>
+    <?php endforeach; ?>
+    <dialog id="merge-dialog" class="report-dialog" aria-labelledby="merge-title">
+      <h2 id="merge-title">Merge into another name</h2><p class="muted" data-who></p>
+      <form method="post" class="dialog-form">
+        <input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="merge"><input type="hidden" name="id" value="">
+        <label>Keep this name<select name="into" required><option value="" disabled selected>Choose a name</option><?php foreach (array_filter($names, fn($row) => $row['is_active']) as $row): ?><option value="<?= $row['id'] ?>"><?= esc($row['label']) ?></option><?php endforeach; ?></select></label>
+        <p class="muted">Every record moves to the name you keep, and the other name is hidden. This cannot be undone.</p>
+        <div class="dialog-actions"><button class="button primary">Merge</button><button type="button" class="button secondary" data-close>Cancel</button></div>
+      </form>
+    </dialog>
+  <?php endif; ?>
   <?php if ($tab === 'accounts'): $roleOptions = '<option value="support">Support: view, add and edit</option><option value="admin">Admin: also delete and restore</option>'; ?>
     <dialog id="create-dialog" class="report-dialog" aria-labelledby="create-title"<?= $failedCreate ? ' data-open' : '' ?>>
       <h2 id="create-title">Add account</h2>

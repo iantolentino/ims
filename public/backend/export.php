@@ -11,5 +11,4 @@ $rows=loadRecords($db,$kind,$where,$params);
 audit('Register exported',$kind.($start!==''?" $start to $end":' (all)'));
 header('Content-Type: text/csv; charset=UTF-8');header('Content-Disposition: attachment; filename="'.$kind.'-register.csv"');
 $out=fopen('php://output','w');fwrite($out,"\xEF\xBB\xBF");fputcsv($out,array_merge(['Date added (Philippine time)'],array_values($fields[$kind])),escape:'');
-function csvSafe($value){$value=(string)$value;return preg_match('/^[\s\x00-\x1f]*[=+\-@]/u',$value)?"'".$value:$value;}
 foreach($rows as $row){$d=$row['data'];$values=[(new DateTimeImmutable($row['created_at'],new DateTimeZone('UTC')))->setTimezone(new DateTimeZone('Asia/Manila'))->format('Y-m-d H:i:s')];foreach($fields[$kind] as $key=>$label)$values[]=csvSafe($d[$key]??'');fputcsv($out,$values,escape:'');}fclose($out);

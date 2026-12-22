@@ -19,7 +19,7 @@ function actorName(?array $who=null):string{$who=$who??($GLOBALS['user']??null);
 function audit(string $action,string $detail='',?array $who=null):void{$who=$who??($GLOBALS['user']??null);db()->prepare('INSERT INTO audit_log(account_id,actor_name,action,detail,ip_address) VALUES(?,?,?,?,?)')->execute([$who['id']??null,actorName($who),$action,$detail,$_SERVER['REMOTE_ADDR']??'']);}
 const ROLES=['superadmin'=>'Super administrator','admin'=>'Admin','support'=>'Support'];
 // The one place that says what each role may do. Everyone signed in can view, add, edit and export records.
-const PERMISSIONS=['delete_records'=>['superadmin','admin'],'manage_accounts'=>['superadmin'],'view_logs'=>['superadmin']];
+const PERMISSIONS=['delete_records'=>['superadmin','admin'],'manage_lists'=>['superadmin','admin'],'manage_accounts'=>['superadmin'],'view_logs'=>['superadmin']];
 function can(array $user,string $permission):bool{return in_array($user['role'],PERMISSIONS[$permission]??[],true);}
 const MIN_PASSWORD=15;
 function checkPassword(string $password,string $username):void{
@@ -42,6 +42,9 @@ function loginBlocked(PDO $db,string $username,string $ip):bool{$db->exec('DELET
 function isLocalRequest():bool{return in_array($_SERVER['REMOTE_ADDR']??'',['127.0.0.1','::1'],true)&&empty($_SERVER['HTTP_X_FORWARDED_FOR'])&&empty($_SERVER['HTTP_FORWARDED']);}
 function validDate($value):bool{if(!is_string($value))return false;$d=DateTimeImmutable::createFromFormat('!Y-m-d',$value);return $d && $d->format('Y-m-d')===$value;}
 function esc($v){return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
+// Keeps a spreadsheet from running a value as a formula.
+function csvSafe($value):string{$value=(string)$value;return preg_match('/^[\s\x00-\x1f]*[=+\-@]/u',$value)?"'".$value:$value;}
+function philippineTime(string $utc,string $format='M j, Y g:i A'):string{return (new DateTimeImmutable($utc,new DateTimeZone('UTC')))->setTimezone(new DateTimeZone('Asia/Manila'))->format($format);}
 function csrf(){if(empty($_SESSION['auth_csrf']))$_SESSION['auth_csrf']=bin2hex(random_bytes(32));return $_SESSION['auth_csrf'];}
 function checkCsrf(){if(!hash_equals(csrf(),$_POST['csrf']??''))throw new Exception('Session expired. Refresh and try again.');}
 function currentUser(){if(empty($_SESSION['user_id']))return null;$q=db()->prepare('SELECT id,username,display_name,role,is_active AS active,session_version FROM accounts WHERE id=?');$q->execute([$_SESSION['user_id']]);$user=$q->fetch(PDO::FETCH_ASSOC);if(!$user || !$user['active'] || (int)($_SESSION['session_version']??0)!==(int)$user['session_version'])return null;

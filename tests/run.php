@@ -148,7 +148,7 @@ $helper->send($accounts);
 check('support cannot open accounts', $helper->status === 403);
 
 echo 'Delete and restore'.PHP_EOL;
-$asset = add($helper, 'assets', ['asset_id' => 'A1', 'name' => 'Laptop', 'status' => 'In use', 'purchase_cost' => '1250.50', 'warranty' => '2028-02-29']);
+$asset = add($helper, 'assets', ['asset_id' => 'A1', 'name' => 'Laptop', 'status' => 'In use', 'employee' => 'Ana', 'purchase_cost' => '1250.50', 'warranty' => '2028-02-29']);
 check('support can add a record', $asset > 0);
 $token = $helper->hidden("index.php?page=assets&view=$asset", 'event');
 $helper->send('index.php', ['action' => 'delete'] + $token);
@@ -162,11 +162,11 @@ echo 'Two people editing'.PHP_EOL;
 $page = "index.php?page=assets&edit=$asset";
 $first = $helper->hidden($page);
 $second = $manager->hidden($page);
-$helper->send($page, ['asset_id' => 'A1', 'name' => 'Laptop', 'employee' => 'Ana'] + $first);
-$reply = $manager->send($page, ['asset_id' => 'A1', 'name' => 'Laptop', 'employee' => 'Ben', 'room' => 'Typed text'] + $second);
+$helper->send($page, ['asset_id' => 'A1', 'name' => 'Laptop', 'employee' => 'Ana', 'status' => 'In use'] + $first);
+$reply = $manager->send($page, ['asset_id' => 'A1', 'name' => 'Laptop', 'employee' => 'Ben', 'status' => 'In use', 'room' => 'Typed text'] + $second);
 check('the later save does not overwrite the first', field('assets', $asset, 'employee') === 'Ana');
 check('it says why and keeps what was typed', str_contains($reply, 'changed after you opened it') && str_contains($reply, 'Typed text'));
-$manager->send($page, ['asset_id' => 'A1', 'name' => 'Laptop', 'employee' => 'Ben'] + $manager->hidden($page));
+$manager->send($page, ['asset_id' => 'A1', 'name' => 'Laptop', 'employee' => 'Ben', 'status' => 'In use'] + $manager->hidden($page));
 check('saving from a fresh form works', field('assets', $asset, 'employee') === 'Ben');
 
 echo 'Stock'.PHP_EOL;
@@ -222,6 +222,46 @@ act($helper, 'licenses', $plan, 'Assignment', ['assigned' => '4']);
 check('license assignment sets the seats', field('licenses', $plan, 'assigned') === '4');
 check('but not above the total', str_contains(act($helper, 'licenses', $plan, 'Assignment', ['assigned' => '6']), 'cannot exceed') && field('licenses', $plan, 'assigned') === '4');
 check('names already used are suggested', str_contains($helper->send('index.php?page=assets&new=1'), '<option value="Ana Peña">'));
+
+echo 'Status and employee agree'.PHP_EOL;
+check('in storage with an employee is refused', add($helper, 'assets', ['asset_id' => 'E1', 'name' => 'x', 'status' => 'In storage', 'employee' => 'Ana']) === 0);
+check('in use with nobody and nowhere is refused', add($helper, 'assets', ['asset_id' => 'E1', 'name' => 'x', 'status' => 'In use']) === 0);
+check('in use by a department is allowed', add($helper, 'assets', ['asset_id' => 'E1', 'name' => 'Shared printer', 'status' => 'In use', 'department' => 'IT']) > 0);
+$audits = fn() => preg_match_all('/data-alert-type=/', $boss->send('index.php'));
+$before = $audits();
+add($helper, 'assets', ['asset_id' => 'E2', 'name' => 'Old phone', 'status' => 'Retired', 'warranty' => '2020-01-01']);
+check('retired assets ask for no audit or warranty', $before > 0 && $audits() === $before);
+
+echo 'Lists'.PHP_EOL;
+$lists = fn(string $list, Browser $b, array $form) => $b->send("settings.php?tab=lists&list=$list", $form + $b->hidden("settings.php?tab=lists&list=$list", 'add'));
+$idOf = fn(string $list, string $name) => value("SELECT MIN(id) FROM $list WHERE ".nameColumn($list).'='.$db->quote($name));
+$helper->send('settings.php?tab=lists');
+check('support cannot open lists', $helper->status === 403);
+foreach (array_keys(LISTS) as $field) $boss->send('settings.php?tab=lists&list='.LISTS[$field]) && check('opens '.LISTS[$field]." ($field)", $boss->status === 200);
+check('a same name needs an employee number', str_contains($lists('employees', $manager, ['name' => 'ana']), 'Give this one an employee number'));
+$ana = $idOf('employees', 'Ana');
+check('the first one needs a number too', str_contains($lists('employees', $manager, ['name' => 'Ana', 'code' => 'E2']), 'number first'));
+$stale = $helper->hidden("index.php?page=assets&edit=$asset");
+$lists('employees', $manager, ['action' => 'rename', 'id' => $idOf('employees', 'Ben'), 'name' => 'Benjamin', 'code' => '']);
+check('renaming updates the record', field('assets', $asset, 'employee') === 'Benjamin');
+check('an edit form opened before that is refused', str_contains($helper->send("index.php?page=assets&edit=$asset", ['asset_id' => 'A1', 'name' => 'Laptop', 'employee' => 'Ben', 'status' => 'In use'] + $stale), 'changed after you opened it') && $idOf('employees', 'Ben') === null);
+$lists('employees', $manager, ['action' => 'rename', 'id' => $ana, 'name' => 'Ana', 'code' => 'E1']);
+$lists('employees', $manager, ['name' => 'Ana', 'code' => 'E2']);
+check('two people can now share a name', value("SELECT COUNT(*) FROM employees WHERE full_name='Ana'") === 2);
+check('an employee number is used once', str_contains($lists('employees', $manager, ['name' => 'Cara', 'code' => 'e2']), 'belongs to Ana (E2)'));
+check('typing only the shared name is refused', str_contains(act($helper, 'assets', $desk, 'Assignment', ['employee' => 'Ana']), 'More than one employee'));
+act($helper, 'assets', $desk, 'Assignment', ['employee' => 'ana (e2)']);
+check('choosing one with the number works', field('assets', $desk, 'employee') === 'Ana (E2)');
+$typo = add($helper, 'assets', ['asset_id' => 'E3', 'name' => 'Tablet', 'site' => 'Nroth']);
+check('a name already in the list is refused', str_contains($lists('sites', $manager, ['action' => 'rename', 'id' => $idOf('sites', 'Nroth'), 'name' => 'north']), 'use Merge'));
+$lists('sites', $manager, ['action' => 'merge', 'id' => $idOf('sites', 'Nroth'), 'into' => $idOf('sites', 'North')]);
+check('merging moves the records', field('assets', $typo, 'site') === 'North');
+check('and hides the old name', !str_contains($helper->send('index.php?page=assets&new=1'), 'Nroth') && str_contains(act($helper, 'assets', $typo, 'Transfer', ['site' => 'Nroth']), 'is hidden'));
+check('sites that stock the same item are not merged', str_contains($lists('sites', $manager, ['action' => 'merge', 'id' => $idOf('sites', 'North'), 'into' => $idOf('sites', 'Main')]), 'Both sites stock S1') && field('supplies', $second, 'location') === 'North');
+check('merging into itself is refused', str_contains($lists('sites', $manager, ['action' => 'merge', 'id' => $idOf('sites', 'North'), 'into' => $idOf('sites', 'North')]), 'Choose a different name'));
+$lists('sites', $manager, ['action' => 'show', 'id' => $idOf('sites', 'Nroth')]);
+check('a hidden name can be shown again', str_contains($helper->send('index.php?page=assets&new=1'), 'Nroth'));
+check('list changes are in the security log', value("SELECT COUNT(DISTINCT action) FROM audit_log WHERE action LIKE 'List name%'") === 4);
 
 echo 'Bad values are refused'.PHP_EOL;
 $bad = [
@@ -340,6 +380,10 @@ $request('Guest', str_repeat('u', 51));
 check('long names and usernames are refused', value('SELECT COUNT(*) FROM accounts') === 3 && value('SELECT MAX(LENGTH(detail)) FROM audit_log') < 200);
 for ($i = 0; $i < 12; $i++) $reply = $request('Guest', "guest$i");
 check('only 10 requests an hour from one address', value('SELECT COUNT(*) FROM accounts') === 13 && str_contains($reply, 'Too many requests'));
+$pending = value("SELECT id FROM accounts WHERE username='guest0'");
+$boss->send($accounts, ['id' => $pending] + $boss->hidden($accounts, 'reject'));
+check('a request can be rejected', value("SELECT COUNT(*) FROM accounts WHERE username='guest0'") === 0 && value("SELECT COUNT(*) FROM audit_log WHERE action='Account request rejected'") === 1);
+check('a real account cannot', str_contains($boss->send($accounts, ['id' => $id] + $boss->hidden($accounts, 'reject')), 'Only account requests') && value('SELECT COUNT(*) FROM accounts') === 12);
 $logged = value('SELECT COUNT(*) FROM audit_log');
 $guest->send($login, ['username' => 'boss'] + $guest->hidden("$login?mode=forgot", 'forgot'));
 check('password reset requests share that limit', value('SELECT COUNT(*) FROM audit_log') === $logged);
@@ -363,7 +407,7 @@ $rows = array_map(fn($line) => str_getcsv($line, ',', '"', ''), explode("\n", tr
 check('export opens as a table and formulas are made safe', $rows[1][3] === "'=1+1" && $rows[1][18] === 'say "hi", C:\\');
 $today = (new DateTime('now', new DateTimeZone('Asia/Manila')))->format('Y-m-d');
 check('activity report downloads', str_contains($boss->send("backend/report.php?start=$today&end=$today"), 'Adjustment'));
-$pages = ['index.php', 'index.php?page=dashboard&activity=1', 'index.php?page=dashboard&report=1', 'index.php?page=assets', "index.php?page=supplies&view=$ink", 'index.php?page=licenses&new=1', 'settings.php', 'settings.php?tab=account', 'settings.php?tab=accounts', 'settings.php?tab=deleted', 'settings.php?tab=log'];
+$pages = ['index.php', 'index.php?page=dashboard&activity=1', 'index.php?page=dashboard&report=1', 'index.php?page=assets', "index.php?page=supplies&view=$ink", 'index.php?page=licenses&new=1', 'settings.php', 'settings.php?tab=account', 'settings.php?tab=accounts', 'settings.php?tab=lists', 'settings.php?tab=deleted', 'settings.php?tab=log'];
 foreach ($pages as $page) { $boss->send($page); check("opens $page", $boss->status === 200); }
 $overview = $boss->send('index.php');
 check('overview counts every list', array_map(intval(...), preg_match_all('~class="metric">.*?<strong>(\d+)</strong>~s', $overview, $m) ? $m[1] : []) === array_map(fn($table) => value("SELECT COUNT(*) FROM $table WHERE deleted_at IS NULL"), ['assets', 'supply_stocks', 'licenses']));
@@ -371,7 +415,43 @@ check('overview shows recent activity only to those allowed', str_contains($over
 check('a record that does not exist shows the list', str_contains($boss->send('index.php?page=assets&view=99999'), 'ALL RECORDS'));
 check('daily backup was made', count(glob("$copy/backups/daily-*.sql")) === 1);
 
+echo 'Findings from the project audit'.PHP_EOL;
+check('a mistyped employee number is refused', str_contains(act($helper, 'assets', $desk, 'Assignment', ['employee' => 'Ana (E9)']), 'No employee matches') && value("SELECT COUNT(*) FROM employees WHERE full_name LIKE '%(E9)'") === 0);
+$shared = add($helper, 'assets', ['asset_id' => 'F1', 'name' => 'Kiosk', 'status' => 'In use', 'site' => 'Main', 'room' => '5']);
+check('a transfer cannot leave an asset in use with nobody and nowhere', str_contains(act($helper, 'assets', $shared, 'Transfer', ['site' => 'Main', 'room' => '']), 'needs an employee') && field('assets', $shared, 'room') === '5');
+check('a merge is in the history of each record it moved', value("SELECT COUNT(*) FROM events WHERE asset_id=$typo AND detail='Names merged (Site: Nroth → North)'") === 1);
+insertRow($db, 'events', ['asset_id' => $shared, 'event_type' => 'Audit', 'detail' => 'Early audit', 'actor_name' => 'Test', 'created_at' => '2020-01-01 22:00:00']);
+check('times are Philippine time', str_contains($boss->send('index.php'), 'Last audit: 2020-01-02') && str_contains($boss->send("index.php?page=assets&view=$shared"), 'Jan 2, 2020 6:00 AM'));
+add($helper, 'assets', ['asset_id' => 'F2', 'name' => 'PEÑA laptop']);
+check('search text handles capital Ñ', str_contains($helper->send('index.php?page=assets'), 'peña laptop'));
+$db->exec('DELETE FROM login_failures');
+$stranger = new Browser;
+$blocks = value("SELECT COUNT(*) FROM audit_log WHERE action='Sign-in blocked'");
+$db->exec("INSERT INTO login_failures(username,ip_address) VALUES('nobody','127.0.0.1'),('nobody','127.0.0.1'),('nobody','127.0.0.1'),('nobody','127.0.0.1'),('nobody','127.0.0.1')");
+for ($i = 0; $i < 4; $i++) $blocked = $stranger->send($login, ['username' => 'nobody', 'password' => 'x'] + $stranger->hidden($login, 'login'));
+check('a blocked sign-in is logged once, not every try', str_contains($blocked, 'Too many failed attempts') && value("SELECT COUNT(*) FROM audit_log WHERE action='Sign-in blocked'") - $blocks <= 1 && value("SELECT COUNT(*) FROM audit_log WHERE action='Sign-in blocked'") >= 1);
+$db->exec('DELETE FROM login_failures');
+$weak = insertRow($db, 'accounts', ['username' => 'oldhash', 'display_name' => 'Old hash', 'password_hash' => password_hash($password, PASSWORD_BCRYPT, ['cost' => 4]), 'is_active' => 1]);
+$stranger->login('oldhash', $password);
+check('an older password hash is made stronger at sign-in', !password_needs_rehash(value("SELECT password_hash FROM accounts WHERE id=$weak"), PASSWORD_DEFAULT));
+
+echo 'Test data and guide'.PHP_EOL;
+check('demo data loads once', str_contains(command($copy, 'backend/seed-demo.php'), 'Added 30') && str_contains(command($copy, 'backend/seed-demo.php'), 'already added'));
+$cases = command($copy, 'backend/seed-cases.php');
+check('test cases load once'.(str_contains($cases, 'Added 8') ? '' : ": $cases"), str_contains($cases, 'Added 8') && str_contains(command($copy, 'backend/seed-cases.php'), 'already added'));
+$asset7 = value("SELECT id FROM assets WHERE asset_code='CASE-A07' AND deleted_at IS NOT NULL");
+$token = ['id' => $asset7, 'kind' => 'assets', 'action' => 'restore', 'csrf' => $boss->hidden('settings.php?tab=deleted', 'restore')['csrf']];
+$boss->send('index.php', $token);
+check('a deleted record whose ID is used again is not restored', value("SELECT deleted_at FROM assets WHERE id=$asset7") !== null);
+check('every stock matches its last movement', value('SELECT COUNT(*) FROM supply_stocks s JOIN events e ON e.id=(SELECT MAX(id) FROM events WHERE supply_stock_id=s.id AND quantity_after IS NOT NULL) WHERE e.quantity_after<>s.quantity') === 0);
+foreach (['index.php', 'index.php?page=assets', 'index.php?page=supplies', 'index.php?page=licenses', 'settings.php?tab=lists', 'settings.php?tab=accounts'] as $page) { $boss->send($page); check("opens $page with test data", $boss->status === 200); }
+$guide = file_get_contents("$root/docs/database.md");
+$missing = array_filter($db->query('SELECT table_name,column_name FROM information_schema.columns WHERE table_schema=DATABASE()')->fetchAll(PDO::FETCH_NUM), fn($c) => !preg_match("/^#### `$c[0]`(?:(?!^####).)*^\| `$c[1]` \|/ms", $guide));
+check('the database guide covers every column '.implode(', ', array_map(fn($c) => implode('.', $c), $missing)), !$missing);
+
 echo 'Backup and restore'.PHP_EOL;
+require "$copy/backend/backup.php";
+check('only calculated columns are left out of backups', isCalculated('VIRTUAL GENERATED') && isCalculated('STORED GENERATED') && !isCalculated('DEFAULT_GENERATED') && !isCalculated('DEFAULT_GENERATED on update CURRENT_TIMESTAMP'));
 command($copy, 'backend/backup.php'); // also clears the year-old log entries added above
 check('log entries over a year old are cleared', value("SELECT COUNT(*) FROM audit_log WHERE action='Filler'") === 0 && value("SELECT COUNT(*) FROM audit_log WHERE action='Marker'") === 1);
 command($copy, 'backend/backup.php');
@@ -379,6 +459,16 @@ $backup = glob("$copy/backups/daily-*.sql")[0];
 check('restoring over existing data is refused', str_contains(command($copy, 'backend/backup.php --restore '.escapeshellarg($backup)), 'already has tables'));
 useDatabase($copy, 'ims_restored');
 check('a backup restores into an empty database', str_contains(command($copy, 'backend/backup.php --restore '.escapeshellarg($backup)), 'Restored'));
+$db->exec('CREATE DATABASE ims_new CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
+useDatabase($copy, 'ims_new');
+command($copy, 'database/migrate.php');
+$createAdmin = function (string $typed) use ($copy): string {
+    file_put_contents("$copy/typed.txt", $typed);
+    return command($copy, 'backend/create-admin.php < '.escapeshellarg("$copy/typed.txt"));
+};
+check('the first administrator needs a strong password', str_contains($createAdmin("New Boss\nnewboss\nshort\n"), 'at least 15'));
+check('the first administrator can be created from a terminal', str_contains($createAdmin("New Boss\nnewboss\n$password\n"), 'Super administrator created') && value("SELECT COUNT(*) FROM ims_new.accounts WHERE username='newboss' AND role='superadmin' AND is_active=1") === 1);
+check('but only the first', str_contains($createAdmin("Other\nother\n$password\n"), 'already has accounts'));
 useDatabase($copy, 'ims_test');
 $tables = $db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
 $different = array_filter($tables, function ($table) use ($db) {

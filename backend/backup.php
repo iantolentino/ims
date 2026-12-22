@@ -24,6 +24,9 @@ function backupDatabase(bool $force = false): ?string {
     return $file;
 }
 
+// Calculated columns are not saved. MySQL 8 also says DEFAULT_GENERATED for ordinary dates, which must be.
+function isCalculated(string $extra): bool { return (bool)preg_match('/\b(VIRTUAL|STORED|PERSISTENT) GENERATED\b/i', $extra); }
+
 function writeBackup(PDO $db, string $path): void {
     $out = fopen($path, 'w');
     $write = function (string $text) use ($out) { if (fwrite($out, $text) !== strlen($text)) throw new RuntimeException('Could not write the backup. Is the disk full?'); };
@@ -32,7 +35,7 @@ function writeBackup(PDO $db, string $path): void {
     try {
         foreach ($db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN) as $table) {
             $write($db->query("SHOW CREATE TABLE `$table`")->fetch(PDO::FETCH_NUM)[1] . ";\n");
-            $columns = array_column(array_filter($db->query("SHOW COLUMNS FROM `$table`")->fetchAll(PDO::FETCH_ASSOC), fn($c) => !str_contains($c['Extra'], 'GENERATED')), 'Field');
+            $columns = array_column(array_filter($db->query("SHOW COLUMNS FROM `$table`")->fetchAll(PDO::FETCH_ASSOC), fn($c) => !isCalculated($c['Extra'])), 'Field');
             $list = '`' . implode('`,`', $columns) . '`';
             foreach ($db->query("SELECT $list FROM `$table`", PDO::FETCH_NUM) as $row) {
                 $write("INSERT INTO `$table` ($list) VALUES (" . implode(',', array_map(fn($v) => $v === null ? 'NULL' : $db->quote((string)$v), $row)) . ");\n");

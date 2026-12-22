@@ -160,6 +160,8 @@ document.querySelector("#logout-cancel")?.addEventListener("click", () => logout
 
 document.querySelectorAll('form[data-confirm]').forEach(form => form.addEventListener('submit', event => { if (!confirm(form.dataset.confirm)) event.preventDefault(); }));
 
+document.querySelector('#list-choice')?.addEventListener('change', event => event.target.form.submit());
+
 // Account dialogs in Settings: the button says which account it is for.
 document.querySelectorAll('[data-dialog]').forEach(button => button.addEventListener('click', () => {
   const dialog = document.getElementById(button.dataset.dialog);
@@ -167,6 +169,7 @@ document.querySelectorAll('[data-dialog]').forEach(button => button.addEventList
   if (button.dataset.id) {
     dialog.querySelector('[name=id]').value = button.dataset.id;
     const { name, role, roleName } = button.dataset;
+    for (const [field, value] of Object.entries(JSON.parse(button.dataset.values || '{}'))) dialog.querySelector(`[name=${field}]`).value = value;
     dialog.querySelector('[data-who]').textContent = roleName ? `${name} is now: ${roleName}` : `For ${name}`;
     const demote = dialog.querySelector('[data-demote]');
     if (demote) {

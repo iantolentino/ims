@@ -12,6 +12,5 @@ if($kind!=='all')$sql.=' AND e.'.EVENT_LINKS[$kind].' IS NOT NULL';$sql.=' ORDER
 audit('Activity report exported',"$kind $start to $end");
 header('Content-Type: text/csv; charset=UTF-8');header('Content-Disposition: attachment; filename="activity-report-'.$start.'-to-'.$end.'.csv"');
 $out=fopen('php://output','w');fwrite($out,"\xEF\xBB\xBF");
-function safe($value){$value=(string)$value;return preg_match('/^[\s\x00-\x1f]*[=+\-@]/u',$value)?"'".$value:$value;}
 fputcsv($out,['Timestamp (Philippine time)','Register','Record','ID / SKU','Activity','Details','By'],escape:'');
-foreach($rows as $row)fputcsv($out,array_map('safe',[(new DateTimeImmutable($row['created_at'],$utc))->setTimezone($zone)->format('Y-m-d H:i:s'),$row['kind'],$row['name'],$row['kind']==='licenses'?'':$row['ref'],$row['type'],$row['detail'],$row['actor']]),escape:'');fclose($out);
+foreach($rows as $row)fputcsv($out,array_map('csvSafe',[(new DateTimeImmutable($row['created_at'],$utc))->setTimezone($zone)->format('Y-m-d H:i:s'),$row['kind'],$row['name'],$row['kind']==='licenses'?'':$row['ref'],$row['type'],$row['detail'],$row['actor']]),escape:'');fclose($out);

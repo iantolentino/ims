@@ -18,13 +18,15 @@ const MONEY_FIELDS = ['unit_cost', 'purchase_cost', 'cost'];
 const WHEN_BLANK = ['quantity' => 0, 'assigned' => 0, 'status' => 'In storage']; // other blank fields are saved as NULL
 
 function nameColumn(string $list): string { return $list === 'employees' ? 'full_name' : 'name'; }
+// The name as shown. Employees with a number get it added, for example: Ana Santos (E-012).
+function labelSql(string $list): string { return $list === 'employees' ? "CONCAT(full_name,COALESCE(CONCAT(' (',employee_code,')'),''))" : 'name'; }
 
 function loadRecords(PDO $db, string $kind, string $where, array $values = []): array {
     $select = [];
     foreach (COLUMNS[$kind] as $field => $column) {
         $column = ($kind === 'supplies' && in_array($field, ITEM_FIELDS, true) ? 'i.' : 'r.') . $column;
         $list = LISTS[$field] ?? null;
-        if ($list) $column = '(SELECT ' . nameColumn($list) . " FROM $list WHERE id=$column)";
+        if ($list) $column = '(SELECT ' . labelSql($list) . " FROM $list WHERE id=$column)";
         elseif (in_array($field, MONEY_FIELDS, true)) $column = "CAST($column AS DECIMAL(19,2))";
         $select[] = "$column AS `$field`";
     }
@@ -47,21 +49,27 @@ function findRecord(PDO $db, string $kind, int $id, bool $deleted = false): ?arr
     return loadRecords($db, $kind, 'r.id=? AND r.deleted_at IS ' . ($deleted ? 'NOT NULL' : 'NULL'), [$id])[0] ?? null;
 }
 
-// Names already in use, to suggest while typing.
+// Names to suggest while typing.
 function listNames(PDO $db, string $list): array {
-    $name = nameColumn($list);
-    return $db->query("SELECT DISTINCT $name FROM $list WHERE is_active=1 ORDER BY $name")->fetchAll(PDO::FETCH_COLUMN);
+    return $db->query('SELECT ' . labelSql($list) . " FROM $list WHERE is_active=1 ORDER BY " . nameColumn($list))->fetchAll(PDO::FETCH_COLUMN);
 }
 // The id behind a typed name. A new name is added to its list.
 function listId(PDO $db, string $list, string $name): int {
     $column = nameColumn($list);
-    // Capital letters never matter. For people, accents do: Pena and Peña are different names.
-    $match = $list === 'employees' ? 'LOWER(full_name) COLLATE utf8mb4_bin=LOWER(?)' : "$column=?";
-    $q = $db->prepare("SELECT id FROM $list WHERE $match ORDER BY is_active DESC,id LIMIT 1");
-    $q->execute([$name]);
-    if ($id = $q->fetchColumn()) return (int)$id;
-    $db->prepare("INSERT INTO $list($column) VALUES(?)")->execute([$name]);
-    return (int)$db->lastInsertId();
+    $find = function (string $what) use ($db, $list, $name): array {
+        // Capital letters never matter. For people, accents do: Pena and Peña are different names.
+        $q = $db->prepare("SELECT id,is_active FROM $list WHERE " . ($list === 'employees' ? "LOWER($what) COLLATE utf8mb4_bin=LOWER(?)" : "$what=?"));
+        $q->execute([$name]);
+        return $q->fetchAll(PDO::FETCH_ASSOC);
+    };
+    $found = $find($column) ?: ($list === 'employees' ? $find(labelSql($list)) : []);
+    // Brackets hold the employee number, so a mistyped number must not become a new person.
+    if (!$found && $list === 'employees' && preg_match('/\([^()]*\)$/', $name)) throw new Exception("No employee matches \"$name\". Choose one from the suggestions, or ask an admin to add them under Settings, Lists.");
+    if (!$found) return insertRow($db, $list, [$column => $name]);
+    $shown = array_values(array_filter($found, fn($row) => $row['is_active']));
+    if (!$shown) throw new Exception("\"$name\" is hidden. Choose another name, or ask an admin to show it again under Settings, Lists.");
+    if (count($shown) > 1) throw new Exception("More than one employee is named $name. Choose one from the suggestions, with the employee number.");
+    return $shown[0]['id'];
 }
 function columnValues(PDO $db, string $kind, array $data): array {
     $values = [];

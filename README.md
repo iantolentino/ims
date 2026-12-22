@@ -13,10 +13,10 @@ A PHP and MySQL/MariaDB application for tracking company assets, supplies, and l
 - **Registers:** search, location filters, date sorting, pagination, CSV exports, and an image export for individual record details.
 - **Accounts:** local sign-in, registration requests, administrator account creation and activation, password-reset requests, and three roles:
   - **Super administrator:** everything, including accounts, activity history, reports and the security log.
-  - **Admin (managers):** view, add, edit, export, delete and restore records.
+  - **Admin (managers):** view, add, edit, export, delete and restore records, and manage the shared lists.
   - **Support:** view, add, edit and export records.
 
-Recording an activity also updates the record: Assignment sets the employee and In use, Return clears the employee and sets In storage, Transfer sets the site and room, Repair sets Under repair, and license Assignment and Renewal set the seats and dates. Supply movements update the quantity, and are the only way to change it after the item is added. An item's SKU, name and category are shared by every site that stocks it. If a record changed after you opened its edit form, saving is refused so nobody's work is overwritten. Employees, sites, departments, categories and suppliers are lists that grow as you type new names.
+Recording an activity also updates the record: Assignment sets the employee and In use, Return clears the employee and sets In storage, Transfer sets the site and room, Repair sets Under repair, and license Assignment and Renewal set the seats and dates. Supply movements update the quantity, and are the only way to change it after the item is added. An item's SKU, name and category are shared by every site that stocks it. If a record changed after you opened its edit form, saving is refused so nobody's work is overwritten. Employees, sites, departments, categories and suppliers are lists that grow as you type new names. Admins can rename, merge or hide them under **Settings → Lists**, and give employees a number when two people share a name. An asset in storage cannot have an employee, and an asset in use needs an employee, department or room.
 
 ## Requirements
 
@@ -61,7 +61,7 @@ C:\php84\php.exe -S 127.0.0.1:8088 -t C:\Projects\Claude-Projects\ims\public
 
 Open [http://127.0.0.1:8088/](http://127.0.0.1:8088/). Keep the terminal open while testing; press **Ctrl+C** to stop the server. If port 8088 is already in use, choose another port in both the command and browser address.
 
-On the first visit, create the initial **super administrator** using the setup form, then sign in. The setup form only works from the server computer itself. Five failed sign-ins for one username block further attempts from that address for 15 minutes. New passwords need at least 15 characters, and people are signed out after 30 minutes without activity. Super administrators can deactivate accounts under **Settings → Accounts**. Registration requests remain inactive until a super administrator activates them in **Settings → Accounts**.
+On the first visit, create the initial **super administrator** using the setup form, then sign in. The setup form only works from the server computer itself. On a hosted server, run `php backend/create-admin.php` in its terminal instead. Without a terminal, set up the system on your own computer and import one of its backup files with phpMyAdmin. Five failed sign-ins for one username block further attempts from that address for 15 minutes. New passwords need at least 15 characters, and people are signed out after 30 minutes without activity. Super administrators can deactivate accounts under **Settings → Accounts**. Registration requests remain inactive until a super administrator activates or rejects them there.
 
 The forgot-password form records a reset request for a super administrator; it does not send email. The administrator sets a temporary password under **Settings → Accounts**, and everyone can choose their own under **Settings → My account**. Each address can send 10 account or reset requests an hour.
 
@@ -74,6 +74,10 @@ C:\php84\php.exe backend\seed-demo.php
 ```
 
 The seed adds 30 assets, 24 supply-location records, and 15 licenses. It does not replace existing records and will not add the same demo set twice. Seed dates are illustrative and are not intended to represent real transactions.
+
+For testing, `php backend\seed-cases.php` adds the unusual cases: two people with one name, accented and very long names, every status, a full history, and deleted records. Use both only while developing, because history cannot be removed again.
+
+Every table and column is explained in the [database guide](docs/database.md).
 
 ## Exporting data
 
@@ -93,7 +97,7 @@ This checks sign-in, roles, accounts, passwords, saving, stock, exports, and del
 public/            The only folder the web server serves: pages, exports, CSS and JavaScript
 frontend/          Shared sidebar and login background
 backend/           Reading and saving records, backup, demo data and import
-docs/              Database design
+docs/              Database guide and design
 authentication/    Session and permission checks
 database/          Database connection, setup command and numbered migrations
 tests/             Automated tests
@@ -104,7 +108,7 @@ The app saves the whole database to `backups/` on the first signed-in page of ea
 
 ## Current limitations and deployment
 
-This is an experimental prototype. It does not yet provide email-based password reset, two-step sign-in, import, file uploads, a page to rename or merge names in the shared lists, or off-site backups. Record history shows who made each change, and **Settings → Security log** lists sign-ins, account changes and exports. Error details are written to `logs/app.log`. Costs are visible to all signed-in users.
+This is an experimental prototype. It does not yet provide email-based password reset, two-step sign-in, import, file uploads, or off-site backups. Record history shows who made each change, and **Settings → Security log** lists sign-ins, account changes and exports. Error details are written to `logs/app.log`. Costs are visible to all signed-in users.
 
 Always point the web server at `public/`, never at the project folder, or the database password, backups and Git history can be downloaded. PHP's built-in server ignores the supplied `.htaccess` files. Bind the local server to `127.0.0.1`, do not expose it to a network, and do not enter sensitive information.
 
