@@ -1,8 +1,8 @@
 # Inventory Management System
 
-A local PHP and SQLite prototype for tracking company assets, supplies, and licenses. It is intended for evaluation and workflow testing before a production system is built.
+A PHP and MySQL/MariaDB application for tracking company assets, supplies, and licenses.
 
-> **Local testing only:** This application is not ready for cPanel or company-sensitive data. It has roles, a security log, sign-in limits and daily local backups, but it does not yet support MySQL/MariaDB, two-step sign-in or off-site backups, and it has not been tested on a hosting server.
+> **Not live yet:** This application has not been tested on a hosting server. It has roles, a security log, sign-in limits and daily backups, but no two-step sign-in or off-site backups. Do not enter company-sensitive data until those are in place.
 
 ## What is available
 
@@ -16,22 +16,39 @@ A local PHP and SQLite prototype for tracking company assets, supplies, and lice
   - **Admin (managers):** view, add, edit, export, delete and restore records.
   - **Support:** view, add, edit and export records.
 
-Asset and license activities are currently history notes: they do not automatically change the record's assignment, status, or location. Edit the record to update those fields. Supply movements update the selected location's quantity, and are the only way to change it after the item is added. If a record changed after you opened its edit form, saving is refused so nobody's work is overwritten. License assignments and document references are text fields, not linked records or uploaded files.
+Recording an activity also updates the record: Assignment sets the employee and In use, Return clears the employee and sets In storage, Transfer sets the site and room, Repair sets Under repair, and license Assignment and Renewal set the seats and dates. Supply movements update the quantity, and are the only way to change it after the item is added. An item's SKU, name and category are shared by every site that stocks it. If a record changed after you opened its edit form, saving is refused so nobody's work is overwritten. Employees, sites, departments, categories and suppliers are lists that grow as you type new names.
 
 ## Requirements
 
-- PHP 8.4 with the `pdo_sqlite` and `mbstring` extensions enabled. PHP 8.2 also works, but its security updates end on 31 December 2026.
-- A writable `database/` directory for the SQLite file.
+- PHP 8.4 with the `pdo_mysql` and `mbstring` extensions enabled. PHP 8.2 also works, but its security updates end on 31 December 2026.
+- MariaDB 10.4 or newer, or MySQL 8.0.16 or newer. XAMPP includes MariaDB. Only MariaDB 10.4 has been tested.
+- Writable `backups/` and `logs/` directories.
 - A modern web browser with JavaScript enabled.
 
 Verify your PHP installation in PowerShell:
 
 ```powershell
 C:\php84\php.exe -v
-C:\php84\php.exe -m | Select-String pdo_sqlite
+C:\php84\php.exe -m | Select-String pdo_mysql
 ```
 
-No MySQL server or phpMyAdmin configuration is needed for the local prototype.
+## Set up the database
+
+1. Start MySQL in the XAMPP Control Panel and create an empty database, for example `ims`, in phpMyAdmin.
+2. Copy `config.example.php` to `config.php` and fill in the database name, username and password. `config.php` is never put in Git.
+3. Create the tables. Run the same command after every update; it only runs what is new, and saves a backup first:
+
+```powershell
+C:\php84\php.exe database\migrate.php
+```
+
+If you used the older SQLite version, copy its data into the new, still empty database. The old file is only read:
+
+```powershell
+C:\php84\php.exe backend\import-prototype.php database\prototype.sqlite
+```
+
+On cPanel, create the database and user under **MySQL Databases**, then run the same command in its Terminal. Without a terminal, import the files in `database/migrations/` in number order with phpMyAdmin. If the host does not allow triggers, skip `002_protect_logs.sql`.
 
 ## Run locally
 
@@ -68,26 +85,27 @@ Select **Export Data** in a register to export all active records or records cre
 C:\php84\php.exe tests\run.php
 ```
 
-This checks sign-in, roles, accounts, passwords, saving, stock, exports, and delete and restore on a temporary copy with an empty database. Your own records are not touched. Run it after every change.
+This checks sign-in, roles, accounts, passwords, saving, stock, exports, and delete and restore on a temporary copy with its own temporary database server, using the MariaDB programs in XAMPP. Your own records are not touched, and XAMPP does not need to be running. Run it after every change.
 
 ## Project layout
 
 ```text
 public/            The only folder the web server serves: pages, exports, CSS and JavaScript
 frontend/          Shared sidebar and login background
-backend/           Demo seed and database backup
+backend/           Reading and saving records, backup, demo data and import
+docs/              Database design
 authentication/    Session and permission checks
-database/          SQLite connection and local database
+database/          Database connection, setup command and numbered migrations
 tests/             Automated tests
 backups/           Daily database copies (not in Git)
 ```
 
-The SQLite database is created at `database/prototype.sqlite` and is excluded from Git. It contains local records and account information; back it up before replacing or deleting it. The app saves a checked copy to `backups/` on the first signed-in page of each day and keeps the newest 14. Run `php backend/backup.php` to save one now. To restore, stop the server, replace `database/prototype.sqlite` with a backup, and start it again. Copy backups to another device too: these are on the same disk.
+The app saves the whole database to `backups/` on the first signed-in page of each day and keeps the newest 14. Run `php backend/backup.php` to save one now. To restore, create an empty database, name it in `config.php`, and run `php backend/backup.php --restore backups/daily-2026-01-31.sql`. Copy backups to another device too: these are on the same disk. Security log entries are kept for one year.
 
 ## Current limitations and deployment
 
-This is an experimental prototype. It does not yet provide email-based password reset, two-step sign-in, import, file uploads, normalized employee/location records, or off-site backups. Record history shows who made each change, and **Settings → Security log** lists sign-ins, account changes and exports. Error details are written to `logs/app.log`. Costs are visible to all signed-in users.
+This is an experimental prototype. It does not yet provide email-based password reset, two-step sign-in, import, file uploads, a page to rename or merge names in the shared lists, or off-site backups. Record history shows who made each change, and **Settings → Security log** lists sign-ins, account changes and exports. Error details are written to `logs/app.log`. Costs are visible to all signed-in users.
 
-Always point the web server at `public/`, never at the project folder, or the database and Git history can be downloaded. PHP's built-in server ignores the supplied `.htaccess` files. Bind the local server to `127.0.0.1`, do not expose it to a network, and do not enter sensitive information.
+Always point the web server at `public/`, never at the project folder, or the database password, backups and Git history can be downloaded. PHP's built-in server ignores the supplied `.htaccess` files. Bind the local server to `127.0.0.1`, do not expose it to a network, and do not enter sensitive information.
 
-For cPanel, the application needs a deliberate migration to MySQL or MariaDB, secure configuration and file storage, appropriate authentication and authorization, backups, and deployment testing. It is not currently a plug-and-play cPanel release.
+Before going live: use HTTPS, keep a copy of the backups somewhere else, use a database user that can only reach this database, remove test accounts, and test on the hosting server first.

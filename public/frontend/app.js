@@ -62,6 +62,17 @@ function fitRows() {
 }
 fitRows();
 window.addEventListener('resize', fitRows);
+// The activity form asks only for what the chosen activity needs.
+const activityType = document.querySelector('.eventform [name=event_type]');
+function showActivityFields() {
+  document.querySelectorAll('.eventform [data-for]').forEach(label => {
+    const input = label.querySelector('input');
+    label.hidden = label.dataset.for !== activityType.value;
+    input.disabled = label.hidden;
+    input.required = 'required' in input.dataset;
+  });
+}
+if (activityType) { activityType.addEventListener('change', showActivityFields); showActivityFields(); }
 const alertRows = [...document.querySelectorAll('#alert-list .attention')];
 const moreAlerts = document.querySelector('#more-alerts');
 const alertFilter = document.querySelector('#alert-filter');
@@ -109,7 +120,7 @@ downloadDetails?.addEventListener('click', () => {
   ctx.fillStyle='#173b45';ctx.font='bold 29px Segoe UI, sans-serif';ctx.fillText(title,margin,260,width-2*margin);
   let y=295;
   for(const row of entries){row.cells.forEach((cell,i)=>{const x=margin+i*(col+gap);ctx.fillStyle='#fff';ctx.fillRect(x,y,col,row.height-18);ctx.strokeStyle='#dce7e5';ctx.strokeRect(x+.5,y+.5,col-1,row.height-19);ctx.fillStyle='#6b8588';ctx.font='bold 15px Segoe UI, sans-serif';ctx.fillText(cell.label.toUpperCase(),x+20,y+29);ctx.fillStyle='#173b45';ctx.font='22px Segoe UI, sans-serif';cell.lines.forEach((line,j)=>ctx.fillText(line,x+20,y+62+j*30));});y+=row.height;}
-  ctx.fillStyle='#748b8d';ctx.font='16px Segoe UI, sans-serif';ctx.fillText('Generated from the local inventory prototype',margin,canvas.height-35);
+  ctx.fillStyle='#748b8d';ctx.font='16px Segoe UI, sans-serif';ctx.fillText('Inventory Management System',margin,canvas.height-35);
   const a=document.createElement('a');a.download=(title.replace(/[^a-z0-9]+/gi,'-').replace(/^-|-$/g,'').slice(0,50)||'inventory-record')+'.png';a.href=canvas.toDataURL('image/png');a.click();
 });
 

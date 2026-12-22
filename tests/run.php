@@ -1,7 +1,11 @@
 <?php
-// Runs the real app on a temporary copy with an empty database. Your own data is never touched.
+// Runs the real app on a temporary copy, with its own temporary database server. Your own data is never touched.
 //   php tests/run.php
+// Uses the MariaDB programs that come with XAMPP. Set IMS_MYSQL_BIN if yours are in another folder.
 if (PHP_SAPI !== 'cli') exit;
+if (!extension_loaded('pdo_mysql')) { echo 'Turn on the pdo_mysql extension in php.ini first.'.PHP_EOL; exit(1); }
+$programs = getenv('IMS_MYSQL_BIN') ?: 'C:/xampp/mysql/bin';
+if (!is_file("$programs/mysqld.exe") || !is_file("$programs/mysql_install_db.exe")) { echo "MariaDB was not found in $programs.".PHP_EOL; exit(1); }
 $root = dirname(__DIR__);
 $copy = sys_get_temp_dir().'/ims-test-'.bin2hex(random_bytes(4));
 foreach (['authentication', 'backend', 'database', 'frontend', 'public'] as $folder) copyFolder("$root/$folder", "$copy/$folder");
@@ -19,15 +23,37 @@ function removeFolder(string $path): void {
     @rmdir($path);
 }
 
-$socket = stream_socket_server('tcp://127.0.0.1:0');
-$address = stream_socket_get_name($socket, false);
-fclose($socket);
+function freePort(): int {
+    $socket = stream_socket_server('tcp://127.0.0.1:0');
+    $port = (int)explode(':', stream_socket_get_name($socket, false))[1];
+    fclose($socket);
+    return $port;
+}
 $quiet = ['file', PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'w'];
+for ($try = 1; $try <= 5; $try++) { // the setup program fails if another copy starts at the same moment
+    $data = "$copy/mysql$try";
+    $output = [];
+    exec(escapeshellarg("$programs/mysql_install_db.exe").' '.escapeshellarg("--datadir=$data").' 2>&1', $output, $code);
+    if ($code === 0) break;
+    usleep(random_int(500000, 2000000));
+}
+if ($code !== 0) { echo implode(PHP_EOL, $output).PHP_EOL; removeFolder($copy); exit(1); }
+$mysqlPort = freePort();
+$mysql = proc_open(["$programs/mysqld.exe", '--no-defaults', "--datadir=$data", "--port=$mysqlPort", '--bind-address=127.0.0.1', '--console'], [1 => $quiet, 2 => $quiet], $pipes);
+function admin(): PDO { global $mysqlPort; return new PDO("mysql:host=127.0.0.1;port=$mysqlPort", 'root', '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]); }
+for ($i = 0; $i < 100; $i++) try { admin()->exec('CREATE DATABASE ims_test; CREATE DATABASE ims_restored'); break; } catch (PDOException) { usleep(200000); }
+function useDatabase(string $folder, string $name): void { global $mysqlPort; file_put_contents("$folder/config.php", '<?php return '.var_export(['host' => '127.0.0.1', 'port' => $mysqlPort, 'database' => $name, 'username' => 'root', 'password' => ''], true).';'); }
+function command(string $folder, string $script): string { exec(escapeshellarg(PHP_BINARY).' '.escapeshellarg("$folder/".strtok($script, ' ')).substr($script, strcspn($script, ' ')).' 2>&1', $output); return implode(PHP_EOL, $output); }
+useDatabase($copy, 'ims_test');
+$setup = command($copy, 'database/migrate.php');
+$address = '127.0.0.1:'.freePort();
 $server = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-d', "session.save_path=$copy/sessions", '-S', $address, '-t', "$copy/public"], [1 => $quiet, 2 => $quiet], $pipes);
-register_shutdown_function(function () use ($server, $copy) {
+register_shutdown_function(function () use ($server, $mysql, $copy) {
     proc_terminate($server);
     proc_close($server);
     $GLOBALS['db'] = null;
+    try { admin()->exec('SHUTDOWN'); } catch (PDOException) { proc_terminate($mysql); }
+    proc_close($mysql);
     removeFolder($copy);
 });
 
@@ -75,10 +101,14 @@ function check(string $what, bool $ok): void {
     if (!$ok) $failed++;
 }
 function value(string $sql): mixed { global $db; return $db->query($sql)->fetchColumn(); }
-function field(int $id, string $name): mixed { return json_decode(value("SELECT data FROM records WHERE id=$id"), true)[$name] ?? null; }
+function field(string $kind, int $id, string $name): string { global $db; return loadRecords($db, $kind, 'r.id=?', [$id])[0]['data'][$name]; }
 function add(Browser $b, string $kind, array $fields): int {
     $b->send("index.php?page=$kind&new=1", $fields + $b->hidden("index.php?page=$kind&new=1"));
     return preg_match('/view=(\d+)/', $b->location, $m) ? (int)$m[1] : 0; // 0 means it was refused
+}
+function act(Browser $b, string $kind, int $id, string $type, array $fields = []): string {
+    $page = "index.php?page=$kind&view=$id";
+    return $b->send($page, ['event_type' => $type, 'detail' => 'test'] + $fields + $b->hidden($page, 'event'));
 }
 function move(Browser $b, int $id, string $type, string $amount): void {
     $page = "index.php?page=supplies&view=$id";
@@ -92,7 +122,11 @@ if ($boss->status !== 200) { echo 'The test server did not start.'.PHP_EOL; exit
 $password = 'violet lamp seven rivers';
 $login = 'authentication/login.php';
 $boss->send($login, ['display_name' => 'Boss', 'username' => 'boss', 'password' => $password] + $boss->hidden($login, 'setup'));
-$db = new PDO("sqlite:$copy/database/prototype.sqlite", null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+require "$copy/database/connection.php";
+require "$copy/backend/records.php";
+$db = db();
+check('setup creates the tables', str_contains($setup, 'Done: 001') && str_contains($setup, 'Done: 002'));
+check('running setup again changes nothing', str_contains(command($copy, 'database/migrate.php'), 'up to date'));
 
 echo 'Sign-in and roles'.PHP_EOL;
 $boss->login('boss', 'wrong password here');
@@ -118,11 +152,11 @@ $asset = add($helper, 'assets', ['asset_id' => 'A1', 'name' => 'Laptop', 'status
 check('support can add a record', $asset > 0);
 $token = $helper->hidden("index.php?page=assets&view=$asset", 'event');
 $helper->send('index.php', ['action' => 'delete'] + $token);
-check('support cannot delete', value("SELECT deleted_at FROM records WHERE id=$asset") === null);
+check('support cannot delete', value("SELECT deleted_at FROM assets WHERE id=$asset") === null);
 $manager->send('index.php', $manager->hidden("index.php?page=assets&view=$asset", 'delete'));
-check('admin can delete', value("SELECT deleted_at FROM records WHERE id=$asset") !== null);
+check('admin can delete', value("SELECT deleted_at FROM assets WHERE id=$asset") !== null);
 $manager->send('index.php', $manager->hidden('settings.php?tab=deleted', 'restore'));
-check('admin can restore', value("SELECT deleted_at FROM records WHERE id=$asset") === null);
+check('admin can restore', value("SELECT deleted_at FROM assets WHERE id=$asset") === null);
 
 echo 'Two people editing'.PHP_EOL;
 $page = "index.php?page=assets&edit=$asset";
@@ -130,27 +164,64 @@ $first = $helper->hidden($page);
 $second = $manager->hidden($page);
 $helper->send($page, ['asset_id' => 'A1', 'name' => 'Laptop', 'employee' => 'Ana'] + $first);
 $reply = $manager->send($page, ['asset_id' => 'A1', 'name' => 'Laptop', 'employee' => 'Ben', 'room' => 'Typed text'] + $second);
-check('the later save does not overwrite the first', field($asset, 'employee') === 'Ana');
+check('the later save does not overwrite the first', field('assets', $asset, 'employee') === 'Ana');
 check('it says why and keeps what was typed', str_contains($reply, 'changed after you opened it') && str_contains($reply, 'Typed text'));
 $manager->send($page, ['asset_id' => 'A1', 'name' => 'Laptop', 'employee' => 'Ben'] + $manager->hidden($page));
-check('saving from a fresh form works', field($asset, 'employee') === 'Ben');
+check('saving from a fresh form works', field('assets', $asset, 'employee') === 'Ben');
 
 echo 'Stock'.PHP_EOL;
 $ink = add($helper, 'supplies', ['sku' => 'S1', 'name' => 'Ink', 'location' => 'Main', 'quantity' => '7']);
 $page = "index.php?page=supplies&edit=$ink";
 $old = $helper->hidden($page);
 move($helper, $ink, 'Receive', '10');
-check('receive adds stock', field($ink, 'quantity') === '17');
+check('receive adds stock', field('supplies', $ink, 'quantity') === '17');
 $helper->send($page, ['sku' => 'S1', 'name' => 'Black ink', 'location' => 'Main', 'quantity' => '7'] + $old);
-check('an older edit form saves without changing stock', field($ink, 'quantity') === '17' && field($ink, 'name') === 'Black ink');
+check('an older edit form saves without changing stock', field('supplies', $ink, 'quantity') === '17' && field('supplies', $ink, 'name') === 'Black ink');
 move($helper, $ink, 'Issue', '18');
-check('cannot issue more than there is', field($ink, 'quantity') === '17');
+check('cannot issue more than there is', field('supplies', $ink, 'quantity') === '17');
 move($helper, $ink, 'Receive', '0');
-check('cannot receive zero', value("SELECT COUNT(*) FROM events WHERE record_id=$ink AND type='Receive'") === 1);
+check('cannot receive zero', value("SELECT COUNT(*) FROM events WHERE supply_stock_id=$ink AND event_type='Receive'") === 1);
 move($helper, $ink, 'Adjustment', '-1');
-check('cannot adjust below zero', field($ink, 'quantity') === '17');
+check('cannot adjust below zero', field('supplies', $ink, 'quantity') === '17');
 move($helper, $ink, 'Adjustment', '0');
-check('can adjust to zero', field($ink, 'quantity') === '0');
+check('can adjust to zero', field('supplies', $ink, 'quantity') === '0');
+
+$q = $db->query("SELECT quantity_before,quantity_after FROM events WHERE supply_stock_id=$ink AND event_type='Receive'")->fetch(PDO::FETCH_NUM);
+check('history keeps the quantities as numbers', $q === [7, 17]);
+
+echo 'One item at several sites'.PHP_EOL;
+$second = add($helper, 'supplies', ['sku' => 's1', 'name' => 'Black ink', 'location' => 'North', 'quantity' => '3']);
+check('the same SKU can be at another site', $second > 0 && value('SELECT COUNT(*) FROM supply_items') === 1);
+check('but not twice at one site', add($helper, 'supplies', ['sku' => 'S1', 'name' => 'Black ink', 'location' => 'north']) === 0);
+check('nor under a different name', add($helper, 'supplies', ['sku' => 'S1', 'name' => 'Paper', 'location' => 'South']) === 0);
+$page = "index.php?page=supplies&edit=$second";
+$stale = $manager->hidden("index.php?page=supplies&edit=$ink");
+$helper->send($page, ['sku' => 'S1', 'name' => 'Ink bottle', 'location' => 'North'] + $helper->hidden($page));
+check('renaming the item renames it at every site', field('supplies', $ink, 'name') === 'Ink bottle' && field('supplies', $second, 'quantity') === '3');
+check('and is in the history of every site', value("SELECT COUNT(*) FROM events WHERE supply_stock_id=$ink AND detail LIKE 'Changed from another site%'") === 1);
+check('an edit form opened before that is refused', str_contains($manager->send("index.php?page=supplies&edit=$ink", ['sku' => 'S1', 'name' => 'Old', 'location' => 'Main'] + $stale), 'changed after you opened it'));
+
+echo 'Activity updates the record'.PHP_EOL;
+$desk = add($helper, 'assets', ['asset_id' => 'D1', 'name' => 'Desk phone', 'site' => 'Main', 'room' => '1']);
+act($helper, 'assets', $desk, 'Assignment', ['employee' => 'Ana Peña']);
+check('assignment sets the employee and status', field('assets', $desk, 'employee') === 'Ana Peña' && field('assets', $desk, 'status') === 'In use');
+act($helper, 'assets', $desk, 'Transfer', ['site' => 'main']);
+check('names are matched in any capitals', field('assets', $desk, 'site') === 'Main' && value("SELECT COUNT(*) FROM sites WHERE name='main'") === 1);
+act($helper, 'assets', $desk, 'Transfer', ['site' => 'North', 'room' => '9']);
+check('transfer sets the site and room', field('assets', $desk, 'site') === 'North' && field('assets', $desk, 'room') === '9');
+act($helper, 'assets', $desk, 'Repair');
+check('repair sets the status', field('assets', $desk, 'status') === 'Under repair');
+act($helper, 'assets', $desk, 'Return');
+check('return clears the employee', field('assets', $desk, 'employee') === '' && field('assets', $desk, 'status') === 'In storage');
+check('past holders stay in the history', value("SELECT COUNT(*) FROM events e JOIN employees p ON p.id=e.employee_id WHERE e.asset_id=$desk AND p.full_name='Ana Peña'") === 4);
+check('assignment needs an employee', str_contains(act($helper, 'assets', $desk, 'Assignment'), 'Employee is required') && field('assets', $desk, 'status') === 'In storage');
+$plan = add($helper, 'licenses', ['name' => 'Mail', 'provider' => 'Host', 'seats' => '5', 'assigned' => '1', 'renewal' => '2027-01-01', 'expiry' => '2027-01-31']);
+act($helper, 'licenses', $plan, 'Renewal', ['renewal' => '2028-01-01']);
+check('renewal sets the date and keeps a blank expiry', field('licenses', $plan, 'renewal') === '2028-01-01' && field('licenses', $plan, 'expiry') === '2027-01-31');
+act($helper, 'licenses', $plan, 'Assignment', ['assigned' => '4']);
+check('license assignment sets the seats', field('licenses', $plan, 'assigned') === '4');
+check('but not above the total', str_contains(act($helper, 'licenses', $plan, 'Assignment', ['assigned' => '6']), 'cannot exceed') && field('licenses', $plan, 'assigned') === '4');
+check('names already used are suggested', str_contains($helper->send('index.php?page=assets&new=1'), '<option value="Ana Peña">'));
 
 echo 'Bad values are refused'.PHP_EOL;
 $bad = [
@@ -178,25 +249,25 @@ check('report start[]=x is refused', $boss->status === 400);
 echo 'Record and history are saved together'.PHP_EOL;
 $page = "index.php?page=assets&edit=$asset";
 $form = $helper->hidden($page);
-$db->exec("CREATE TRIGGER fail_history BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT,'test'); END");
+$db->exec("CREATE TRIGGER fail_history BEFORE INSERT ON events FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='test'");
 $helper->send($page, ['asset_id' => 'A1', 'name' => 'Changed'] + $form);
-check('edit is undone if its history fails', field($asset, 'name') === 'Laptop');
-check('new record is undone if its history fails', add($helper, 'assets', ['asset_id' => 'B3', 'name' => 'x']) === 0 && !value("SELECT COUNT(*) FROM records WHERE data LIKE '%\"B3\"%'"));
+check('edit is undone if its history fails', field('assets', $asset, 'name') === 'Laptop');
+check('new record is undone if its history fails', add($helper, 'assets', ['asset_id' => 'B3', 'name' => 'x']) === 0 && !value("SELECT COUNT(*) FROM assets WHERE asset_code='B3'"));
 $db->exec('DROP TRIGGER fail_history');
 
 echo 'Sending a form twice'.PHP_EOL;
 $page = "index.php?page=supplies&view=$ink";
 $form = ['event_type' => 'Receive', 'amount' => '10', 'detail' => 'one delivery'] + $helper->hidden($page, 'event');
-$before = (int)field($ink, 'quantity');
+$before = (int)field('supplies', $ink, 'quantity');
 $helper->send($page, $form);
 $helper->send($page, $form);
-check('one delivery is counted once', (int)field($ink, 'quantity') === $before + 10);
+check('one delivery is counted once', (int)field('supplies', $ink, 'quantity') === $before + 10);
 check('the second click still shows success', str_contains($helper->send($page), 'Activity saved successfully.'));
 $page = 'index.php?page=licenses&new=1';
 $form = ['name' => 'Twice', 'provider' => 'x'] + $helper->hidden($page);
 $helper->send($page, $form);
 $helper->send($page, $form);
-check('one new license is saved once', value("SELECT COUNT(*) FROM records WHERE data LIKE '%Twice%'") === 1);
+check('one new license is saved once', value("SELECT COUNT(*) FROM licenses WHERE name='Twice'") === 1);
 $page = "index.php?page=assets&edit=$asset";
 $form = ['asset_id' => 'A1', 'name' => 'Laptop', 'room' => '12'] + $helper->hidden($page);
 $helper->send($page, $form);
@@ -211,7 +282,7 @@ check('the form stays open', str_contains($reply, '<details class="activity-entr
 
 echo 'Accounts'.PHP_EOL;
 $id = value("SELECT id FROM accounts WHERE username='helper'");
-$db->exec("CREATE TRIGGER fail_log BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT,'test'); END");
+$db->exec("CREATE TRIGGER fail_log BEFORE INSERT ON audit_log FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='test'");
 $boss->send($accounts, ['id' => $id, 'role' => 'admin'] + $boss->hidden($accounts, 'role'));
 $db->exec('DROP TRIGGER fail_log');
 check('role change is undone if it cannot be logged', value("SELECT role FROM accounts WHERE id=$id") === 'support');
@@ -257,7 +328,7 @@ $other->login('helper', $password);
 check('the old password stops working', $other->location === '');
 $other->login('helper', $new);
 check('the new password works', str_contains($other->location, 'index.php'));
-check('it is in the security log', value("SELECT COUNT(*) FROM audit_log WHERE action='Password changed' AND actor LIKE '%helper%'") === 1);
+check('it is in the security log', value("SELECT COUNT(*) FROM audit_log WHERE action='Password changed' AND actor_name LIKE '%helper%' AND account_id=$id") === 1);
 for ($i = 0; $i < 5; $i++) $change("wrong guess number $i", $password, $password);
 check('guessing the current password is blocked', str_contains($change($new, $password, $password), 'Too many failed attempts'));
 
@@ -275,8 +346,8 @@ check('password reset requests share that limit', value('SELECT COUNT(*) FROM au
 
 echo 'Security log pages and search'.PHP_EOL;
 $log = 'settings.php?tab=log';
-$db->exec("INSERT INTO audit_log(actor,action,detail,ip) VALUES('Test','Marker','100% oldest','127.0.0.1')");
-$db->exec("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<600) INSERT INTO audit_log(actor,action,detail,ip,created_at) SELECT 'Test','Filler','','127.0.0.1','2020-03-04 20:00:00' FROM n");
+$db->exec("INSERT INTO audit_log(actor_name,action,detail,ip_address) VALUES('Test','Marker','100% oldest','127.0.0.1')");
+$db->exec("INSERT INTO audit_log(actor_name,action,detail,ip_address,created_at) WITH RECURSIVE n AS (SELECT 1 AS i UNION ALL SELECT i+1 FROM n WHERE i<600) SELECT 'Test','Filler','','127.0.0.1','2020-03-04 20:00:00' FROM n");
 $first = $boss->send($log);
 $second = $boss->send("$log&p=2");
 check('older entries are on the next page', !str_contains($first, '100% oldest') && str_contains($first, 'Older entries') && str_contains($second, '100% oldest') && str_contains($second, 'Newer entries'));
@@ -294,7 +365,26 @@ $today = (new DateTime('now', new DateTimeZone('Asia/Manila')))->format('Y-m-d')
 check('activity report downloads', str_contains($boss->send("backend/report.php?start=$today&end=$today"), 'Adjustment'));
 $pages = ['index.php', 'index.php?page=dashboard&activity=1', 'index.php?page=dashboard&report=1', 'index.php?page=assets', "index.php?page=supplies&view=$ink", 'index.php?page=licenses&new=1', 'settings.php', 'settings.php?tab=account', 'settings.php?tab=accounts', 'settings.php?tab=deleted', 'settings.php?tab=log'];
 foreach ($pages as $page) { $boss->send($page); check("opens $page", $boss->status === 200); }
-check('daily backup was made', count(glob("$copy/backups/daily-*.sqlite")) === 1);
+check('daily backup was made', count(glob("$copy/backups/daily-*.sql")) === 1);
+
+echo 'Backup and restore'.PHP_EOL;
+command($copy, 'backend/backup.php'); // also clears the year-old log entries added above
+check('log entries over a year old are cleared', value("SELECT COUNT(*) FROM audit_log WHERE action='Filler'") === 0 && value("SELECT COUNT(*) FROM audit_log WHERE action='Marker'") === 1);
+command($copy, 'backend/backup.php');
+$backup = glob("$copy/backups/daily-*.sql")[0];
+check('restoring over existing data is refused', str_contains(command($copy, 'backend/backup.php --restore '.escapeshellarg($backup)), 'already has tables'));
+useDatabase($copy, 'ims_restored');
+check('a backup restores into an empty database', str_contains(command($copy, 'backend/backup.php --restore '.escapeshellarg($backup)), 'Restored'));
+useDatabase($copy, 'ims_test');
+$tables = $db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
+$different = array_filter($tables, function ($table) use ($db) {
+    [$was, $now] = array_map(fn($name) => $db->query("SELECT * FROM $name.$table ORDER BY 1")->fetchAll(PDO::FETCH_ASSOC), ['ims_test', 'ims_restored']);
+    return $was !== $now;
+});
+$triggers = fn($name) => value("SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema='$name'");
+check('every restored row is identical '.implode(', ', $different), count($tables) === 14 && !$different);
+check('and the logs are still protected', $triggers('ims_restored') === 4 && $triggers('ims_test') === 4);
+
 preg_match_all('/PHP (?:Warning|Deprecated|Notice).*/', (string)@file_get_contents("$copy/logs/app.log"), $m);
 check('no PHP warnings were logged', !$m[0]);
 foreach (array_unique(preg_replace('/^.*?PHP/', 'PHP', $m[0])) as $line) echo "      $line".PHP_EOL;

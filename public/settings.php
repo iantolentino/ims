@@ -1,5 +1,6 @@
 <?php
 require __DIR__.'/../authentication/guard.php';
+require_once __DIR__.'/../backend/records.php';
 $tabs = ['account' => 'My account'];
 $restricted = ['accounts' => ['Accounts', 'manage_accounts'], 'deleted' => ['Deleted records', 'delete_records'], 'log' => ['Security log', 'view_logs']];
 foreach ($restricted as $key => [$label, $permission]) if (can($user, $permission)) $tabs[$key] = $label;
@@ -7,7 +8,7 @@ $tab = $_GET['tab'] ?? 'account';
 if (is_string($tab) && isset($restricted[$tab]) && !isset($tabs[$tab])) { http_response_code(403); exit('You do not have access to this page.'); }
 if (!is_string($tab) || !isset($tabs[$tab])) $tab = 'account';
 
-$db = authDb();
+$db = db();
 $error = $_SESSION['flash_error'] ?? ''; unset($_SESSION['flash_error']);
 $message = '';
 if (empty($_SESSION['csrf'])) $_SESSION['csrf'] = bin2hex(random_bytes(32)); // used by restore, handled in index.php
@@ -20,14 +21,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'account') try {
     $q = $db->prepare('SELECT password_hash FROM accounts WHERE id=?');
     $q->execute([$user['id']]);
     if (!password_verify($current, $q->fetchColumn())) {
-        $db->prepare('INSERT INTO login_failures(username,ip,failed_at) VALUES(?,?,?)')->execute([$user['username'], $ip, time()]);
+        $db->prepare('INSERT INTO login_failures(username,ip_address) VALUES(?,?)')->execute([$user['username'], $ip]);
         throw new Exception('Your current password is not correct.');
     }
     if ($pass !== $repeat) throw new Exception('The new passwords do not match.');
     if ($pass === $current) throw new Exception('Choose a password different from your current one.');
     checkPassword($pass, $user['username']);
     saveTogether($db, function () use ($db, $user, $pass) {
-        $db->prepare('UPDATE accounts SET password_hash=?,reset_requested=0,session_version=session_version+1 WHERE id=?')->execute([password_hash($pass, PASSWORD_DEFAULT), $user['id']]);
+        $db->prepare('UPDATE accounts SET password_hash=?,reset_requested_at=NULL,session_version=session_version+1 WHERE id=?')->execute([password_hash($pass, PASSWORD_DEFAULT), $user['id']]);
         audit('Password changed');
     });
     session_regenerate_id(true);
@@ -66,15 +67,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'accounts') try {
         $label = "Username: $username";
         switch ($action) {
             case 'create':
-                $db->prepare('INSERT INTO accounts(username,display_name,password_hash,role,active) VALUES(?,?,?,?,1)')->execute([$username, $name, $hash, $role]);
+                $db->prepare('INSERT INTO accounts(username,display_name,password_hash,role,is_active) VALUES(?,?,?,?,1)')->execute([$username, $name, $hash, $role]);
                 audit('Account created', "$label, role: $role");
                 return 'Account created.';
             case 'activate':
-                $db->prepare('UPDATE accounts SET active=1,disabled_at=NULL WHERE id=?')->execute([$id]);
+                $db->prepare('UPDATE accounts SET is_active=1,disabled_at=NULL WHERE id=?')->execute([$id]);
                 audit('Account activated', $label);
                 return 'Account activated.';
             case 'reset':
-                $db->prepare('UPDATE accounts SET password_hash=?,reset_requested=0,session_version=session_version+1 WHERE id=?')->execute([$hash, $id]);
+                $db->prepare('UPDATE accounts SET password_hash=?,reset_requested_at=NULL,session_version=session_version+1 WHERE id=?')->execute([$hash, $id]);
                 audit('Password reset', $label);
                 return 'Password reset.';
             case 'role':
@@ -82,7 +83,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'accounts') try {
                 audit('Role changed', "$label, role: " . ROLES[$role]);
                 return 'Role changed.';
             case 'deactivate':
-                $db->prepare('UPDATE accounts SET active=0,disabled_at=CURRENT_TIMESTAMP,session_version=session_version+1 WHERE id=?')->execute([$id]);
+                $db->prepare('UPDATE accounts SET is_active=0,disabled_at=UTC_TIMESTAMP(),session_version=session_version+1 WHERE id=?')->execute([$id]);
                 audit('Account deactivated', $label);
                 return 'Account deactivated.';
         }
@@ -91,11 +92,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'accounts') try {
     $error = userMessage($e);
 }
 
-$accounts = $tab === 'accounts' ? $db->query('SELECT id,username,display_name,role,active,reset_requested,disabled_at FROM accounts ORDER BY id DESC')->fetchAll(PDO::FETCH_ASSOC) : [];
-$deleted = [];
-if ($tab === 'deleted' && $db->query("SELECT 1 FROM sqlite_master WHERE name='records'")->fetchColumn()) {
-    $deleted = $db->query('SELECT * FROM records WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC')->fetchAll(PDO::FETCH_ASSOC);
-}
+$accounts = $tab === 'accounts' ? $db->query('SELECT id,username,display_name,role,is_active AS active,reset_requested_at AS reset_requested,disabled_at FROM accounts ORDER BY id DESC')->fetchAll(PDO::FETCH_ASSOC) : [];
+$deleted = $tab === 'deleted' ? deletedRecords($db) : [];
 const LOG_BATCH = 500; // sent to the browser at once, which then shows as many as fit
 $entries = [];
 $logPage = max(1, (int)($_GET['p'] ?? 1));
@@ -104,12 +102,21 @@ $logTotal = 0;
 $logSearch = is_string($_GET['q'] ?? null) ? mb_substr(trim($_GET['q']), 0, 100) : '';
 if ($tab === 'log') {
     // Searched here, not in the browser, so entries on other pages are found too.
-    $db->sqliteCreateFunction('log_matches', fn($when, ...$text) => (int)(mb_stripos(implode(' ', [...$text, philippineTime($when)]), $logSearch) !== false));
-    $from = 'FROM audit_log' . ($logSearch !== '' ? ' WHERE log_matches(created_at,action,detail,actor,ip)' : '');
-    $logTotal = (int)$db->query("SELECT COUNT(*) $from")->fetchColumn();
+    $where = '';
+    $values = [];
+    if ($logSearch !== '') {
+        // Shown as "Mar 5, 2020 4:00 AM" in Philippine time, so that is what is searched.
+        $where = " WHERE CONCAT_WS(' ',action,detail,actor_name,ip_address,DATE_FORMAT(created_at + INTERVAL 8 HOUR,'%b %e, %Y %l:%i %p')) LIKE ?";
+        $values = ['%' . addcslashes($logSearch, '\\%_') . '%'];
+    }
+    $q = $db->prepare("SELECT COUNT(*) FROM audit_log$where");
+    $q->execute($values);
+    $logTotal = (int)$q->fetchColumn();
     $logPages = max(1, (int)ceil($logTotal / LOG_BATCH));
     $logPage = min($logPage, $logPages);
-    $entries = $db->query("SELECT * $from" . ' ORDER BY id DESC LIMIT ' . LOG_BATCH . ' OFFSET ' . (($logPage - 1) * LOG_BATCH))->fetchAll(PDO::FETCH_ASSOC);
+    $q = $db->prepare("SELECT * FROM audit_log$where ORDER BY id DESC LIMIT " . LOG_BATCH . ' OFFSET ' . (($logPage - 1) * LOG_BATCH));
+    $q->execute($values);
+    $entries = $q->fetchAll(PDO::FETCH_ASSOC);
 }
 $active = 'settings';
 $isList = $tab !== 'account';
@@ -210,7 +217,7 @@ function rowData(string $created, int $id, string ...$text): string {
       <?php elseif ($tab === 'deleted'): ?>
         <thead><tr><th>Item name / ID</th><th>List</th><th>Deleted</th><th>Actions</th></tr></thead>
         <tbody>
-        <?php foreach ($deleted as $item): $data = json_decode($item['data'], true) ?: []; $name = $data['name'] ?? 'Record'; $ref = $data['asset_id'] ?? $data['sku'] ?? $data['provider'] ?? ''; ?>
+        <?php foreach ($deleted as $item): $data = $item['data']; $name = $data['name']; $ref = $data['asset_id'] ?? $data['sku'] ?? $data['provider'] ?? ''; ?>
           <tr<?= rowData($item['deleted_at'], (int)$item['id'], $name, $ref, $item['kind'], philippineTime($item['deleted_at'])) ?>>
             <td class="stacked"><strong><?= esc($name) ?></strong><span><?= esc($ref !== '' ? $ref : '—') ?></span></td>
             <td><?= esc(ucfirst($item['kind'])) ?></td>
@@ -225,9 +232,9 @@ function rowData(string $created, int $id, string ...$text): string {
         <?php foreach ($entries as $entry): ?>
           <tr<?= rowData($entry['created_at'], (int)$entry['id']) ?>>
             <td class="stacked"><strong><?= esc($entry['action']) ?></strong><?php if ($entry['detail'] !== ''): ?><span title="<?= esc($entry['detail']) ?>"><?= esc($entry['detail']) ?></span><?php endif; ?></td>
-            <td><?= esc($entry['actor']) ?></td>
+            <td><?= esc($entry['actor_name']) ?></td>
             <td><?= philippineTime($entry['created_at']) ?></td>
-            <td><?= esc($entry['ip']) ?></td>
+            <td><?= esc($entry['ip_address']) ?></td>
           </tr>
         <?php endforeach; ?>
         </tbody>
