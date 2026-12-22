@@ -1,0 +1,278 @@
+<?php
+// Runs the real app on a temporary copy with an empty database. Your own data is never touched.
+//   php tests/run.php
+if (PHP_SAPI !== 'cli') exit;
+$root = dirname(__DIR__);
+$copy = sys_get_temp_dir().'/ims-test-'.bin2hex(random_bytes(4));
+foreach (['authentication', 'backend', 'database', 'frontend', 'public'] as $folder) copyFolder("$root/$folder", "$copy/$folder");
+mkdir("$copy/sessions");
+
+function copyFolder(string $from, string $to): void {
+    mkdir($to, 0777, true);
+    foreach (array_diff(scandir($from), ['.', '..']) as $name) {
+        if (str_contains($name, '.sqlite')) continue; // never copy real data
+        is_dir("$from/$name") ? copyFolder("$from/$name", "$to/$name") : copy("$from/$name", "$to/$name");
+    }
+}
+function removeFolder(string $path): void {
+    foreach (array_diff(scandir($path), ['.', '..']) as $name) is_dir("$path/$name") ? removeFolder("$path/$name") : @unlink("$path/$name");
+    @rmdir($path);
+}
+
+$socket = stream_socket_server('tcp://127.0.0.1:0');
+$address = stream_socket_get_name($socket, false);
+fclose($socket);
+$quiet = ['file', PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'w'];
+$server = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-d', "session.save_path=$copy/sessions", '-S', $address, '-t', "$copy/public"], [1 => $quiet, 2 => $quiet], $pipes);
+register_shutdown_function(function () use ($server, $copy) {
+    proc_terminate($server);
+    proc_close($server);
+    $GLOBALS['db'] = null;
+    removeFolder($copy);
+});
+
+class Browser {
+    private array $cookies = [];
+    public int $status = 0;
+    public string $location = '';
+
+    public function send(string $path, ?array $form = null): string {
+        global $address;
+        $cookie = implode('; ', array_map(fn($k, $v) => "$k=$v", array_keys($this->cookies), $this->cookies));
+        $body = @file_get_contents("http://$address/$path", false, stream_context_create(['http' => [
+            'method' => $form === null ? 'GET' : 'POST', 'ignore_errors' => true, 'follow_location' => 0,
+            'header' => "Cookie: $cookie\r\nContent-Type: application/x-www-form-urlencoded",
+            'content' => http_build_query($form ?? []),
+        ]]));
+        $this->status = 0;
+        $this->location = '';
+        foreach ($http_response_header ?? [] as $line) {
+            if (preg_match('~^HTTP/\S+ (\d+)~', $line, $m)) $this->status = (int)$m[1];
+            if (preg_match('~^Set-Cookie: ([^=]+)=([^;]*)~i', $line, $m)) $this->cookies[$m[1]] = $m[2];
+            if (preg_match('~^Location: (.*)~i', $line, $m)) $this->location = $m[1];
+        }
+        return (string)$body;
+    }
+    // The hidden fields of the form on a page, chosen by its action (a record form has no action field).
+    public function hidden(string $path, ?string $action = null): array {
+        foreach (preg_split('/<form/', $this->send($path)) as $form) {
+            preg_match_all('/<input type="hidden" name="([^"]+)" value="([^"]*)"/', explode('</form>', $form)[0], $m);
+            $fields = array_combine($m[1], $m[2]);
+            if (isset($fields['csrf']) && ($action === null ? isset($fields['kind']) && !isset($fields['action']) : ($fields['action'] ?? null) === $action)) return $fields;
+        }
+        throw new RuntimeException("No form on $path");
+    }
+    public function login(string $username, string $password): void {
+        $page = 'authentication/login.php';
+        $this->send($page, ['username' => $username, 'password' => $password] + $this->hidden($page, 'login'));
+    }
+}
+
+$failed = 0;
+function check(string $what, bool $ok): void {
+    global $failed;
+    echo ($ok ? 'pass  ' : 'FAIL  ').$what.PHP_EOL;
+    if (!$ok) $failed++;
+}
+function value(string $sql): mixed { global $db; return $db->query($sql)->fetchColumn(); }
+function field(int $id, string $name): mixed { return json_decode(value("SELECT data FROM records WHERE id=$id"), true)[$name] ?? null; }
+function add(Browser $b, string $kind, array $fields): int {
+    $b->send("index.php?page=$kind&new=1", $fields + $b->hidden("index.php?page=$kind&new=1"));
+    return preg_match('/view=(\d+)/', $b->location, $m) ? (int)$m[1] : 0; // 0 means it was refused
+}
+function move(Browser $b, int $id, string $type, string $amount): void {
+    $page = "index.php?page=supplies&view=$id";
+    $b->send($page, ['event_type' => $type, 'amount' => $amount, 'detail' => 'test'] + $b->hidden($page, 'event'));
+}
+
+$boss = new Browser;
+for ($i = 0; $i < 50 && $boss->status === 0; $i++) { usleep(100000); $boss->send('authentication/login.php'); }
+if ($boss->status !== 200) { echo 'The test server did not start.'.PHP_EOL; exit(1); }
+
+$password = 'violet lamp seven rivers';
+$login = 'authentication/login.php';
+$boss->send($login, ['display_name' => 'Boss', 'username' => 'boss', 'password' => $password] + $boss->hidden($login, 'setup'));
+$db = new PDO("sqlite:$copy/database/prototype.sqlite", null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+
+echo 'Sign-in and roles'.PHP_EOL;
+$boss->login('boss', 'wrong password here');
+check('wrong password is refused', $boss->location === '');
+$boss->login('boss', $password);
+check('right password signs in', str_contains($boss->location, 'index.php'));
+$guest = new Browser;
+$guest->send('index.php?page=assets');
+check('guest is sent to sign-in', str_contains($guest->location, 'login.php'));
+$accounts = 'settings.php?tab=accounts';
+foreach (['manager' => 'admin', 'helper' => 'support'] as $name => $role) {
+    $boss->send($accounts, ['name' => $name, 'username' => $name, 'password' => $password, 'role' => $role] + $boss->hidden($accounts, 'create'));
+    $$name = new Browser;
+    $$name->login($name, $password);
+}
+$manager->send('settings.php?tab=log');
+check('admin cannot open the security log', $manager->status === 403);
+$helper->send($accounts);
+check('support cannot open accounts', $helper->status === 403);
+
+echo 'Delete and restore'.PHP_EOL;
+$asset = add($helper, 'assets', ['asset_id' => 'A1', 'name' => 'Laptop', 'status' => 'In use', 'purchase_cost' => '1250.50', 'warranty' => '2028-02-29']);
+check('support can add a record', $asset > 0);
+$token = $helper->hidden("index.php?page=assets&view=$asset", 'event');
+$helper->send('index.php', ['action' => 'delete'] + $token);
+check('support cannot delete', value("SELECT deleted_at FROM records WHERE id=$asset") === null);
+$manager->send('index.php', $manager->hidden("index.php?page=assets&view=$asset", 'delete'));
+check('admin can delete', value("SELECT deleted_at FROM records WHERE id=$asset") !== null);
+$manager->send('index.php', $manager->hidden('settings.php?tab=deleted', 'restore'));
+check('admin can restore', value("SELECT deleted_at FROM records WHERE id=$asset") === null);
+
+echo 'Two people editing'.PHP_EOL;
+$page = "index.php?page=assets&edit=$asset";
+$first = $helper->hidden($page);
+$second = $manager->hidden($page);
+$helper->send($page, ['asset_id' => 'A1', 'name' => 'Laptop', 'employee' => 'Ana'] + $first);
+$reply = $manager->send($page, ['asset_id' => 'A1', 'name' => 'Laptop', 'employee' => 'Ben', 'room' => 'Typed text'] + $second);
+check('the later save does not overwrite the first', field($asset, 'employee') === 'Ana');
+check('it says why and keeps what was typed', str_contains($reply, 'changed after you opened it') && str_contains($reply, 'Typed text'));
+$manager->send($page, ['asset_id' => 'A1', 'name' => 'Laptop', 'employee' => 'Ben'] + $manager->hidden($page));
+check('saving from a fresh form works', field($asset, 'employee') === 'Ben');
+
+echo 'Stock'.PHP_EOL;
+$ink = add($helper, 'supplies', ['sku' => 'S1', 'name' => 'Ink', 'location' => 'Main', 'quantity' => '7']);
+$page = "index.php?page=supplies&edit=$ink";
+$old = $helper->hidden($page);
+move($helper, $ink, 'Receive', '10');
+check('receive adds stock', field($ink, 'quantity') === '17');
+$helper->send($page, ['sku' => 'S1', 'name' => 'Black ink', 'location' => 'Main', 'quantity' => '7'] + $old);
+check('an older edit form saves without changing stock', field($ink, 'quantity') === '17' && field($ink, 'name') === 'Black ink');
+move($helper, $ink, 'Issue', '18');
+check('cannot issue more than there is', field($ink, 'quantity') === '17');
+move($helper, $ink, 'Receive', '0');
+check('cannot receive zero', value("SELECT COUNT(*) FROM events WHERE record_id=$ink AND type='Receive'") === 1);
+move($helper, $ink, 'Adjustment', '-1');
+check('cannot adjust below zero', field($ink, 'quantity') === '17');
+move($helper, $ink, 'Adjustment', '0');
+check('can adjust to zero', field($ink, 'quantity') === '0');
+
+echo 'Bad values are refused'.PHP_EOL;
+$bad = [
+    ['assets', 'warranty', 'not-a-date'], ['assets', 'warranty', '2027-02-30'], ['assets', 'status', 'Hacked'],
+    ['assets', 'purchase_cost', '-1'], ['assets', 'purchase_cost', '1e3'], ['assets', 'purchase_cost', '1.234'],
+    ['assets', 'name', str_repeat('A', 201)], ['assets', 'notes', str_repeat('A', 2001)], ['assets', 'brand', ['x']], ['assets', 'name', ' '],
+    ['supplies', 'quantity', '2.5'], ['supplies', 'reorder', '1e3'], ['licenses', 'seats', '1.5'], ['licenses', 'assigned', '9'],
+];
+$start = ['assets' => ['name' => 'x'], 'supplies' => ['name' => 'x', 'location' => 'Main'], 'licenses' => ['name' => 'x', 'provider' => 'y', 'seats' => '5']];
+foreach ($bad as $i => [$kind, $name, $input]) check("$name: ".substr(json_encode($input), 0, 20), add($helper, $kind, [$name => $input] + ['asset_id' => "B1-$i", 'sku' => "B1-$i"] + $start[$kind]) === 0);
+check('duplicate asset ID', add($helper, 'assets', ['asset_id' => 'a1', 'name' => 'x']) === 0);
+check('longest allowed name with accents is saved', add($helper, 'assets', ['asset_id' => 'B2', 'name' => str_repeat('ñ', 200)]) > 0);
+
+echo 'Odd requests'.PHP_EOL;
+$token = $helper->hidden("index.php?page=assets&view=$asset", 'event');
+check('unknown action is refused', str_contains($helper->send('index.php', ['action' => 'zzz'] + $token), 'Invalid action.'));
+foreach (['kind', 'action', 'csrf'] as $name) {
+    $reply = $helper->send('index.php', [$name => ['x']] + $token);
+    check("list sent as $name gets a clear message", $helper->status === 200 && str_contains($reply, 'notice error') && !str_contains($reply, 'Something went wrong'));
+}
+foreach (['kind[]=x', 'kind=assets&start[]=x', 'kind=assets&start=2026-01-01&end[]=x'] as $query) { $helper->send("backend/export.php?$query"); check("export $query is refused", $helper->status === 400); }
+$boss->send('backend/report.php?start[]=x&end=2026-01-01');
+check('report start[]=x is refused', $boss->status === 400);
+
+echo 'Record and history are saved together'.PHP_EOL;
+$page = "index.php?page=assets&edit=$asset";
+$form = $helper->hidden($page);
+$db->exec("CREATE TRIGGER fail_history BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT,'test'); END");
+$helper->send($page, ['asset_id' => 'A1', 'name' => 'Changed'] + $form);
+check('edit is undone if its history fails', field($asset, 'name') === 'Laptop');
+check('new record is undone if its history fails', add($helper, 'assets', ['asset_id' => 'B3', 'name' => 'x']) === 0 && !value("SELECT COUNT(*) FROM records WHERE data LIKE '%\"B3\"%'"));
+$db->exec('DROP TRIGGER fail_history');
+
+echo 'Sending a form twice'.PHP_EOL;
+$page = "index.php?page=supplies&view=$ink";
+$form = ['event_type' => 'Receive', 'amount' => '10', 'detail' => 'one delivery'] + $helper->hidden($page, 'event');
+$before = (int)field($ink, 'quantity');
+$helper->send($page, $form);
+$helper->send($page, $form);
+check('one delivery is counted once', (int)field($ink, 'quantity') === $before + 10);
+check('the second click still shows success', str_contains($helper->send($page), 'Activity saved successfully.'));
+$page = 'index.php?page=licenses&new=1';
+$form = ['name' => 'Twice', 'provider' => 'x'] + $helper->hidden($page);
+$helper->send($page, $form);
+$helper->send($page, $form);
+check('one new license is saved once', value("SELECT COUNT(*) FROM records WHERE data LIKE '%Twice%'") === 1);
+$page = "index.php?page=assets&edit=$asset";
+$form = ['asset_id' => 'A1', 'name' => 'Laptop', 'room' => '12'] + $helper->hidden($page);
+$helper->send($page, $form);
+$helper->send($page, $form);
+check('saving an edit twice is not an error', str_contains($helper->location, "view=$asset"));
+
+echo 'Refused activity keeps what was typed'.PHP_EOL;
+$page = "index.php?page=supplies&view=$ink";
+$reply = $helper->send($page, ['event_type' => 'Issue', 'amount' => '9999', 'detail' => 'My long note'] + $helper->hidden($page, 'event'));
+check('details, type and quantity are kept', str_contains($reply, 'My long note</textarea>') && str_contains($reply, '<option selected>Issue') && str_contains($reply, 'value="9999"'));
+check('the form stays open', str_contains($reply, '<details class="activity-entry" open'));
+
+echo 'Accounts'.PHP_EOL;
+$id = value("SELECT id FROM accounts WHERE username='helper'");
+$db->exec("CREATE TRIGGER fail_log BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT,'test'); END");
+$boss->send($accounts, ['id' => $id, 'role' => 'admin'] + $boss->hidden($accounts, 'role'));
+$db->exec('DROP TRIGGER fail_log');
+check('role change is undone if it cannot be logged', value("SELECT role FROM accounts WHERE id=$id") === 'support');
+$logged = value('SELECT COUNT(*) FROM audit_log');
+foreach (['reset', 'role', 'activate', 'deactivate'] as $action) {
+    $reply = $boss->send($accounts, ['action' => $action, 'id' => '9999', 'password' => $password, 'role' => 'admin'] + $boss->hidden($accounts, 'reset'));
+    check("$action on a missing account is refused", str_contains($reply, 'Account not found.'));
+}
+check('and nothing is logged', value('SELECT COUNT(*) FROM audit_log') === $logged);
+$boss->send($accounts, ['name' => 'Long', 'username' => str_repeat('u', 51), 'password' => $password, 'role' => 'support'] + $boss->hidden($accounts, 'create'));
+$boss->send($accounts, ['name' => str_repeat('n', 101), 'username' => 'long', 'password' => $password, 'role' => 'support'] + $boss->hidden($accounts, 'create'));
+check('long names and usernames are refused', value('SELECT COUNT(*) FROM accounts') === 3);
+
+echo 'Changing your own password'.PHP_EOL;
+$mine = 'settings.php?tab=password';
+$new = 'green window nine clouds';
+$other = new Browser;
+$other->login('helper', $password);
+$change = fn($current, $next, $repeat) => $helper->send($mine, ['current' => $current, 'password' => $next, 'repeat' => $repeat] + $helper->hidden($mine, 'change'));
+check('wrong current password is refused', str_contains($change('not my password at all', $new, $new), 'current password is not correct'));
+check('different repeat is refused', str_contains($change($password, $new, "$new!"), 'do not match'));
+check('weak password is refused', str_contains($change($password, 'short', 'short'), 'at least 15'));
+check('same password is refused', str_contains($change($password, $password, $password), 'different from'));
+check('password can be changed', str_contains($change($password, $new, $new), 'Password changed.'));
+$helper->send('index.php');
+check('you stay signed in here', $helper->status === 200);
+$other->send('index.php');
+check('other devices are signed out', str_contains($other->location, 'login.php'));
+$other = new Browser;
+$other->login('helper', $password);
+check('the old password stops working', $other->location === '');
+$other->login('helper', $new);
+check('the new password works', str_contains($other->location, 'index.php'));
+check('it is in the security log', value("SELECT COUNT(*) FROM audit_log WHERE action='Password changed' AND actor LIKE '%helper%'") === 1);
+for ($i = 0; $i < 5; $i++) $change("wrong guess number $i", $password, $password);
+check('guessing the current password is blocked', str_contains($change($new, $password, $password), 'Too many failed attempts'));
+
+echo 'Account requests'.PHP_EOL;
+$guest = new Browser;
+$request = fn($name, $username) => $guest->send($login, ['display_name' => $name, 'username' => $username, 'password' => $password] + $guest->hidden("$login?mode=register", 'register'));
+$request(str_repeat('n', 101), 'guest');
+$request('Guest', str_repeat('u', 51));
+check('long names and usernames are refused', value('SELECT COUNT(*) FROM accounts') === 3 && value('SELECT MAX(LENGTH(detail)) FROM audit_log') < 200);
+for ($i = 0; $i < 12; $i++) $reply = $request('Guest', "guest$i");
+check('only 10 requests an hour from one address', value('SELECT COUNT(*) FROM accounts') === 13 && str_contains($reply, 'Too many requests'));
+$logged = value('SELECT COUNT(*) FROM audit_log');
+$guest->send($login, ['username' => 'boss'] + $guest->hidden("$login?mode=forgot", 'forgot'));
+check('password reset requests share that limit', value('SELECT COUNT(*) FROM audit_log') === $logged);
+
+echo 'Exports and pages'.PHP_EOL;
+add($helper, 'assets', ['asset_id' => 'C1', 'name' => '=1+1', 'notes' => 'say "hi", C:\\']);
+$rows = array_map(fn($line) => str_getcsv($line, ',', '"', ''), explode("\n", trim($helper->send('backend/export.php?kind=assets'))));
+check('export opens as a table and formulas are made safe', $rows[1][3] === "'=1+1" && $rows[1][18] === 'say "hi", C:\\');
+$today = (new DateTime('now', new DateTimeZone('Asia/Manila')))->format('Y-m-d');
+check('activity report downloads', str_contains($boss->send("backend/report.php?start=$today&end=$today"), 'Adjustment'));
+$pages = ['index.php', 'index.php?page=dashboard&activity=1', 'index.php?page=dashboard&report=1', 'index.php?page=assets', "index.php?page=supplies&view=$ink", 'index.php?page=licenses&new=1', 'settings.php', 'settings.php?tab=password', 'settings.php?tab=accounts', 'settings.php?tab=deleted', 'settings.php?tab=log'];
+foreach ($pages as $page) { $boss->send($page); check("opens $page", $boss->status === 200); }
+check('daily backup was made', count(glob("$copy/backups/daily-*.sqlite")) === 1);
+preg_match_all('/PHP (?:Warning|Deprecated|Notice).*/', (string)@file_get_contents("$copy/logs/app.log"), $m);
+check('no PHP warnings were logged', !$m[0]);
+foreach (array_unique(preg_replace('/^.*?PHP/', 'PHP', $m[0])) as $line) echo "      $line".PHP_EOL;
+
+echo PHP_EOL.($failed ? "$failed failed" : 'All passed').PHP_EOL;
+exit($failed ? 1 : 0);
