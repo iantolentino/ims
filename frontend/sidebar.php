@@ -9,6 +9,9 @@ function navIcon(string $name): string {
         'supplies' => '<path d="M21 8v8l-9 5-9-5V8l9-5 9 5z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
         'licenses' => '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/>',
         'settings' => '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
+        'view' => '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+        'edit' => '<path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19l-4 1zM14.5 6.5l3 3"/>',
+        'delete' => '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>',
         'logout' => '<path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M16 8l4 4-4 4M20 12H9"/>',
     ];
     return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $paths[$name] . '</svg>';
@@ -38,7 +41,7 @@ foreach (array_slice(preg_split('/\s+/', trim($user['display_name'])), 0, 2) as 
   </nav>
   <div class="appnav-user">
     <span class="avatar" aria-hidden="true"><?= esc($initials) ?></span>
-    <span class="who"><strong><?= esc($user['display_name']) ?></strong><small><?= $user['role'] === 'superadmin' ? 'Super administrator' : 'Staff' ?></small></span>
+    <span class="who"><strong><?= esc($user['display_name']) ?></strong><small><?= esc(ROLES[$user['role']] ?? $user['role']) ?></small></span>
     <button type="button" id="logout-open" aria-label="Log out" title="Log out"><?= navIcon('logout') ?></button>
   </div>
 </aside>

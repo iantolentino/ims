@@ -1,4 +1,5 @@
 <?php
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 // Local demonstration data. Existing records are preserved; the marker prevents duplicate seeding.
 $db = new PDO('sqlite:' . __DIR__ . '/../database/prototype.sqlite', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 $db->exec('PRAGMA foreign_keys=ON');

@@ -10,7 +10,7 @@ table{border:1px solid #dce5e4}th,td{border-right:1px solid #e2e9e8}tbody tr:nth
 
 .dashboard-header{align-items:center;gap:20px}.dashboard-clock{text-align:right;color:#71828a;font-size:13px}.dashboard-clock span,.dashboard-clock strong{display:block}.dashboard-clock strong{color:#236c68;font-size:15px;margin-top:3px}html[data-theme=dark] .dashboard-clock strong{color:#7bd2c2}@media(max-width:550px){.dashboard-clock{text-align:left}}
 
-.pagination #page-size{width:76px;min-width:76px;padding:7px 30px 7px 10px;flex:none}.pagination>div{flex-wrap:wrap}.history{display:flex;flex-direction:column;gap:16px}.history>div{order:1}.activity-entry{order:0;border:1px solid #e1e9e8;border-radius:8px;padding:14px;background:#fff}.activity-entry summary{display:inline-block;list-style:none}.activity-entry summary::-webkit-details-marker{display:none}.eventform{margin-top:12px;background:#f5f8f7;grid-template-columns:repeat(2,minmax(0,1fr))}.eventform h3,.eventform label:has(textarea),.eventform .muted{grid-column:1/-1}.eventform button{justify-self:start}html[data-theme=dark] .activity-entry{background:#1e3036;border-color:#3b5054}@media(max-width:550px){.eventform{grid-template-columns:1fr}.eventform h3,.eventform label:has(textarea),.eventform .muted{grid-column:auto}}
+.pagination>div{flex-wrap:wrap}.history{display:flex;flex-direction:column;gap:16px}.history>div{order:1}.activity-entry{order:0;border:1px solid #e1e9e8;border-radius:8px;padding:14px;background:#fff}.activity-entry summary{display:inline-block;list-style:none}.activity-entry summary::-webkit-details-marker{display:none}.eventform{margin-top:12px;background:#f5f8f7;grid-template-columns:repeat(2,minmax(0,1fr))}.eventform h3,.eventform label:has(textarea),.eventform .muted{grid-column:1/-1}.eventform button{justify-self:start}html[data-theme=dark] .activity-entry{background:#1e3036;border-color:#3b5054}@media(max-width:550px){.eventform{grid-template-columns:1fr}.eventform h3,.eventform label:has(textarea),.eventform .muted{grid-column:auto}}
 
 /* Compact the register lists while keeping the detail and dashboard layouts unchanged. */
 @media(min-width:901px){main.register-page{padding-top:20px;padding-left:34px;padding-right:34px}.register-page .register{padding:18px}.register-page .tablewrap{margin-top:12px}.register-page th{padding:10px 12px}.register-page td{padding:9px 12px}.register-page td .button{padding:8px 13px}.register-page .pagination{margin-top:12px}.register-page .panelhead{margin-bottom:4px}}
@@ -69,3 +69,31 @@ html[data-theme=dark] .tabs a.active{color:#7bd2c2;border-bottom-color:#7bd2c2}
 @media(max-width:550px){.formgrid.two{grid-template-columns:1fr}}
 
 html[data-theme=dark] .accountrow{border-color:#3b5054}
+
+/* Two fields in one register column */
+.stacked strong,.stacked span{display:block;line-height:1.4}
+.stacked strong{font-weight:700}
+.stacked span{color:var(--muted)}
+
+/* Row action icons with a label on hover or keyboard focus */
+.row-actions{display:flex;gap:4px}.row-actions form{margin:0}
+.icon-button{position:relative;display:grid;place-items:center;width:34px;height:34px;padding:0;border:0;border-radius:7px;background:none;color:#4d6a72;cursor:pointer}
+.icon-button svg{width:18px;height:18px}
+.icon-button:hover{background:#e4efed;color:#117d79}
+.icon-button.delete:hover{background:#fff1ee;color:#a34134}
+.icon-button:focus-visible{outline:2px solid #117d79}
+.icon-button::after{content:attr(data-tip);position:absolute;right:0;bottom:calc(100% + 4px);z-index:5;padding:5px 9px;border-radius:6px;background:#0f2a36;color:#fff;font:600 11px system-ui;white-space:nowrap;opacity:0;visibility:hidden;pointer-events:none}
+.icon-button:hover::after,.icon-button:focus-visible::after{opacity:1;visibility:visible}
+html[data-theme=dark] .icon-button{color:#b5cbcc}
+html[data-theme=dark] .icon-button:hover{background:#35494c;color:#7bd2c2}
+html[data-theme=dark] .icon-button.delete:hover{background:#4a2f2c;color:#ffb4a6}
+html[data-theme=dark] .icon-button::after{background:#e0eded;color:#102d3b}
+
+html[data-theme=dark] td:first-child{color:#8fd6ca}
+@media(min-width:901px){main.register-page{padding-bottom:20px}.register-page .register{margin-bottom:0}.register-page td{padding-top:6px;padding-bottom:6px}}
+.register h2{white-space:nowrap}
+.register td:not(:last-child){max-width:240px;overflow:hidden;text-overflow:ellipsis}
+.stacked strong,.stacked span{overflow:hidden;text-overflow:ellipsis}
+html[data-theme=dark] .sort-date span{color:#8fd6ca}
+form .button:disabled,form .icon-button:disabled{opacity:.55;cursor:default}
+.formgrid.one{grid-template-columns:minmax(0,360px)}
