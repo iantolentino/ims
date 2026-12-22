@@ -12,6 +12,9 @@ function navIcon(string $name): string {
         'view' => '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
         'edit' => '<path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19l-4 1zM14.5 6.5l3 3"/>',
         'delete' => '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>',
+        'role' => '<circle cx="9" cy="8" r="4"/><path d="M2 20c0-4 3-6 7-6 1 0 2 .1 2.8.4M14 18l2.5 2.5L21 16"/>',
+        'power' => '<path d="M12 3v9M6.4 6.4a8 8 0 1 0 11.2 0"/>',
+        'restore' => '<path d="M4 10h10a5 5 0 0 1 0 10h-3M8 6l-4 4 4 4"/>',
         'logout' => '<path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M16 8l4 4-4 4M20 12H9"/>',
     ];
     return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $paths[$name] . '</svg>';
@@ -27,7 +30,7 @@ foreach (array_slice(preg_split('/\s+/', trim($user['display_name'])), 0, 2) as 
 }
 ?>
 <aside class="appnav">
-  <a class="appnav-brand" href="index.php"><span class="brandmark">✳</span><span>Inventory<small>Management System</small></span></a>
+  <a class="appnav-brand" href="index.php"><img class="brandmark" src="frontend/mark.png" alt="" width="173" height="185"><span>Inventory<small>Management System</small></span></a>
   <nav aria-label="Main">
     <p>Workspace</p>
     <?php

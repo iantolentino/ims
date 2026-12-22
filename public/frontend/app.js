@@ -74,10 +74,10 @@ function updateAlerts() {
 moreAlerts?.addEventListener('click', () => { alertsExpanded = !alertsExpanded; updateAlerts(); });
 alertFilter?.addEventListener('change', () => { alertsExpanded = false; updateAlerts(); });
 updateAlerts();
-const themeToggle = document.querySelector('#theme-toggle');
-function setTheme(dark) { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; if (themeToggle) themeToggle.checked = dark; }
-setTheme(localStorage.getItem('ims-theme') === 'dark');
-themeToggle?.addEventListener('change', () => { setTheme(themeToggle.checked); localStorage.setItem('ims-theme', themeToggle.checked ? 'dark' : 'light'); });
+const themeChoices = document.querySelectorAll('input[name=theme]');
+function setTheme(theme) { document.documentElement.dataset.theme = theme; themeChoices.forEach(choice => { choice.checked = choice.value === theme; }); }
+setTheme(localStorage.getItem('ims-theme') === 'dark' ? 'dark' : 'light');
+themeChoices.forEach(choice => choice.addEventListener('change', () => { setTheme(choice.value); localStorage.setItem('ims-theme', choice.value); }));
 const downloadDetails = document.querySelector('#download-details');
 downloadDetails?.addEventListener('click', () => {
   const title = document.querySelector('.detail h2')?.textContent.trim() || 'Record';
@@ -145,6 +145,26 @@ document.querySelector("#logout-open")?.addEventListener("click", () => logoutDi
 document.querySelector("#logout-cancel")?.addEventListener("click", () => logoutDialog?.close());
 
 document.querySelectorAll('form[data-confirm]').forEach(form => form.addEventListener('submit', event => { if (!confirm(form.dataset.confirm)) event.preventDefault(); }));
+
+// Account dialogs in Settings: the button says which account it is for.
+document.querySelectorAll('[data-dialog]').forEach(button => button.addEventListener('click', () => {
+  const dialog = document.getElementById(button.dataset.dialog);
+  dialog.querySelector('form').reset(); // never carry a password over to another account
+  if (button.dataset.id) {
+    dialog.querySelector('[name=id]').value = button.dataset.id;
+    const { name, role, roleName } = button.dataset;
+    dialog.querySelector('[data-who]').textContent = roleName ? `${name} is now: ${roleName}` : `For ${name}`;
+    const demote = dialog.querySelector('[data-demote]');
+    if (demote) {
+      demote.hidden = role !== 'superadmin';
+      demote.querySelector('input').required = !demote.hidden;
+      if (demote.hidden) dialog.querySelector('[name=role]').value = role;
+    }
+  }
+  dialog.showModal();
+}));
+document.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => button.closest('dialog').close()));
+document.querySelector('dialog[data-open]')?.showModal();
 
 // Stop double clicks while a form is being saved. Runs after the confirm question above.
 document.addEventListener('submit', event => {

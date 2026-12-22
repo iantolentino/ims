@@ -225,8 +225,20 @@ $boss->send($accounts, ['name' => 'Long', 'username' => str_repeat('u', 51), 'pa
 $boss->send($accounts, ['name' => str_repeat('n', 101), 'username' => 'long', 'password' => $password, 'role' => 'support'] + $boss->hidden($accounts, 'create'));
 check('long names and usernames are refused', value('SELECT COUNT(*) FROM accounts') === 3);
 
+$self = value("SELECT id FROM accounts WHERE username='boss'");
+check('your own password cannot be reset without the current one', str_contains($boss->send($accounts, ['id' => $self, 'password' => $password] + $boss->hidden($accounts, 'reset')), 'under My account'));
+$reply = $boss->send($accounts, ['name' => 'Typed name', 'username' => 'typed', 'password' => 'short', 'role' => 'admin'] + $boss->hidden($accounts, 'create'));
+check('a refused new account keeps what was typed', str_contains($reply, 'data-open') && str_contains($reply, 'value="Typed name"') && !str_contains($reply, 'value="short"'));
+
+$db->exec("UPDATE accounts SET role='superadmin' WHERE id=$id");
+$demote = ['id' => $id, 'role' => 'support'];
+$reply = $boss->send($accounts, $demote + $boss->hidden($accounts, 'role'));
+check('a super administrator is not demoted without confirming', str_contains($reply, 'Tick the box') && value("SELECT role FROM accounts WHERE id=$id") === 'superadmin');
+$boss->send($accounts, $demote + ['demote' => '1'] + $boss->hidden($accounts, 'role'));
+check('and is demoted after confirming', value("SELECT role FROM accounts WHERE id=$id") === 'support');
+
 echo 'Changing your own password'.PHP_EOL;
-$mine = 'settings.php?tab=password';
+$mine = 'settings.php?tab=account';
 $new = 'green window nine clouds';
 $other = new Browser;
 $other->login('helper', $password);
@@ -261,13 +273,26 @@ $logged = value('SELECT COUNT(*) FROM audit_log');
 $guest->send($login, ['username' => 'boss'] + $guest->hidden("$login?mode=forgot", 'forgot'));
 check('password reset requests share that limit', value('SELECT COUNT(*) FROM audit_log') === $logged);
 
+echo 'Security log pages and search'.PHP_EOL;
+$log = 'settings.php?tab=log';
+$db->exec("INSERT INTO audit_log(actor,action,detail,ip) VALUES('Test','Marker','100% oldest','127.0.0.1')");
+$db->exec("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<600) INSERT INTO audit_log(actor,action,detail,ip,created_at) SELECT 'Test','Filler','','127.0.0.1','2020-03-04 20:00:00' FROM n");
+$first = $boss->send($log);
+$second = $boss->send("$log&p=2");
+check('older entries are on the next page', !str_contains($first, '100% oldest') && str_contains($first, 'Older entries') && str_contains($second, '100% oldest') && str_contains($second, 'Newer entries'));
+check('a page past the end shows the last one', str_contains($boss->send("$log&p=99"), '100% oldest'));
+check('search finds entries on other pages', str_contains($boss->send("$log&q=100%25+OLD"), '100% oldest'));
+check('search finds the date as shown', str_contains($boss->send("$log&q=mar+5,+2020"), '<span class="count">600<'));
+check('search says when nothing matches', str_contains($boss->send("$log&q=zzz"), 'Nothing in the log matches'));
+check('search text is shown safely', !str_contains($boss->send("$log&q=%22%3E%3Cb%3Ehi"), '"><b>hi'));
+
 echo 'Exports and pages'.PHP_EOL;
 add($helper, 'assets', ['asset_id' => 'C1', 'name' => '=1+1', 'notes' => 'say "hi", C:\\']);
 $rows = array_map(fn($line) => str_getcsv($line, ',', '"', ''), explode("\n", trim($helper->send('backend/export.php?kind=assets'))));
 check('export opens as a table and formulas are made safe', $rows[1][3] === "'=1+1" && $rows[1][18] === 'say "hi", C:\\');
 $today = (new DateTime('now', new DateTimeZone('Asia/Manila')))->format('Y-m-d');
 check('activity report downloads', str_contains($boss->send("backend/report.php?start=$today&end=$today"), 'Adjustment'));
-$pages = ['index.php', 'index.php?page=dashboard&activity=1', 'index.php?page=dashboard&report=1', 'index.php?page=assets', "index.php?page=supplies&view=$ink", 'index.php?page=licenses&new=1', 'settings.php', 'settings.php?tab=password', 'settings.php?tab=accounts', 'settings.php?tab=deleted', 'settings.php?tab=log'];
+$pages = ['index.php', 'index.php?page=dashboard&activity=1', 'index.php?page=dashboard&report=1', 'index.php?page=assets', "index.php?page=supplies&view=$ink", 'index.php?page=licenses&new=1', 'settings.php', 'settings.php?tab=account', 'settings.php?tab=accounts', 'settings.php?tab=deleted', 'settings.php?tab=log'];
 foreach ($pages as $page) { $boss->send($page); check("opens $page", $boss->status === 200); }
 check('daily backup was made', count(glob("$copy/backups/daily-*.sqlite")) === 1);
 preg_match_all('/PHP (?:Warning|Deprecated|Notice).*/', (string)@file_get_contents("$copy/logs/app.log"), $m);

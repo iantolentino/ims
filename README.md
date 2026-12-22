@@ -46,7 +46,7 @@ Open [http://127.0.0.1:8088/](http://127.0.0.1:8088/). Keep the terminal open wh
 
 On the first visit, create the initial **super administrator** using the setup form, then sign in. The setup form only works from the server computer itself. Five failed sign-ins for one username block further attempts from that address for 15 minutes. New passwords need at least 15 characters, and people are signed out after 30 minutes without activity. Super administrators can deactivate accounts under **Settings → Accounts**. Registration requests remain inactive until a super administrator activates them in **Settings → Accounts**.
 
-The forgot-password form records a reset request for a super administrator; it does not send email. The administrator sets a temporary password under **Settings → Accounts**, and everyone can choose their own under **Settings → Password**. Each address can send 10 account or reset requests an hour.
+The forgot-password form records a reset request for a super administrator; it does not send email. The administrator sets a temporary password under **Settings → Accounts**, and everyone can choose their own under **Settings → My account**. Each address can send 10 account or reset requests an hour.
 
 ## Demo data
 

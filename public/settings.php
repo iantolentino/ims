@@ -1,18 +1,18 @@
 <?php
 require __DIR__.'/../authentication/guard.php';
-$tabs = ['appearance' => 'Appearance', 'password' => 'Password'];
+$tabs = ['account' => 'My account'];
 $restricted = ['accounts' => ['Accounts', 'manage_accounts'], 'deleted' => ['Deleted records', 'delete_records'], 'log' => ['Security log', 'view_logs']];
 foreach ($restricted as $key => [$label, $permission]) if (can($user, $permission)) $tabs[$key] = $label;
-$tab = $_GET['tab'] ?? 'appearance';
+$tab = $_GET['tab'] ?? 'account';
 if (is_string($tab) && isset($restricted[$tab]) && !isset($tabs[$tab])) { http_response_code(403); exit('You do not have access to this page.'); }
-if (!is_string($tab) || !isset($tabs[$tab])) $tab = 'appearance';
+if (!is_string($tab) || !isset($tabs[$tab])) $tab = 'account';
 
 $db = authDb();
 $error = $_SESSION['flash_error'] ?? ''; unset($_SESSION['flash_error']);
 $message = '';
 if (empty($_SESSION['csrf'])) $_SESSION['csrf'] = bin2hex(random_bytes(32)); // used by restore, handled in index.php
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'password') try {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'account') try {
     checkCsrf();
     [$current, $pass, $repeat] = array_map(fn($key) => is_string($_POST[$key] ?? null) ? $_POST[$key] : '', ['current', 'password', 'repeat']);
     $ip = $_SERVER['REMOTE_ADDR'] ?? '';
@@ -50,12 +50,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'accounts') try {
         $username = trim($_POST['username'] ?? '');
         checkNames($name, $username);
     } else {
-        $q = $db->prepare('SELECT username FROM accounts WHERE id=?');
+        $q = $db->prepare('SELECT username,role FROM accounts WHERE id=?');
         $q->execute([$id]);
-        $username = $q->fetchColumn();
-        if ($username === false) throw new Exception('Account not found.');
+        [$username, $oldRole] = $q->fetch(PDO::FETCH_NUM) ?: throw new Exception('Account not found.');
+        if ($action === 'role' && $oldRole === 'superadmin' && ($_POST['demote'] ?? '') !== '1') throw new Exception('Tick the box to confirm removing super administrator access.');
     }
     if ($id === (int)$user['id'] && $action === 'role') throw new Exception('You cannot change your own role.');
+    if ($id === (int)$user['id'] && $action === 'reset') throw new Exception('Change your own password under My account.');
     if ($id === (int)$user['id'] && $action === 'deactivate') throw new Exception('You cannot deactivate your own account.'); // so one super administrator always remains
     if ($action === 'create' || $action === 'reset') {
         checkPassword($pass, $username);
@@ -86,139 +87,189 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'accounts') try {
                 return 'Account deactivated.';
         }
     });
-    if ($action === 'reset' && $id === (int)$user['id']) $_SESSION['session_version'] = (int)$user['session_version'] + 1; // stay signed in here
 } catch (Throwable $e) {
     $error = userMessage($e);
 }
 
-$accounts = $tab === 'accounts' ? $db->query('SELECT id,username,display_name,role,active,reset_requested,disabled_at FROM accounts ORDER BY id')->fetchAll(PDO::FETCH_ASSOC) : [];
+$accounts = $tab === 'accounts' ? $db->query('SELECT id,username,display_name,role,active,reset_requested,disabled_at FROM accounts ORDER BY id DESC')->fetchAll(PDO::FETCH_ASSOC) : [];
 $deleted = [];
 if ($tab === 'deleted' && $db->query("SELECT 1 FROM sqlite_master WHERE name='records'")->fetchColumn()) {
     $deleted = $db->query('SELECT * FROM records WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC')->fetchAll(PDO::FETCH_ASSOC);
 }
+const LOG_BATCH = 500; // sent to the browser at once, which then shows as many as fit
 $entries = [];
 $logPage = max(1, (int)($_GET['p'] ?? 1));
 $logPages = 1;
+$logTotal = 0;
+$logSearch = is_string($_GET['q'] ?? null) ? mb_substr(trim($_GET['q']), 0, 100) : '';
 if ($tab === 'log') {
-    $logPages = max(1, (int)ceil($db->query('SELECT COUNT(*) FROM audit_log')->fetchColumn() / 25));
+    // Searched here, not in the browser, so entries on other pages are found too.
+    $db->sqliteCreateFunction('log_matches', fn($when, ...$text) => (int)(mb_stripos(implode(' ', [...$text, philippineTime($when)]), $logSearch) !== false));
+    $from = 'FROM audit_log' . ($logSearch !== '' ? ' WHERE log_matches(created_at,action,detail,actor,ip)' : '');
+    $logTotal = (int)$db->query("SELECT COUNT(*) $from")->fetchColumn();
+    $logPages = max(1, (int)ceil($logTotal / LOG_BATCH));
     $logPage = min($logPage, $logPages);
-    $entries = $db->query('SELECT * FROM audit_log ORDER BY id DESC LIMIT 25 OFFSET ' . (($logPage - 1) * 25))->fetchAll(PDO::FETCH_ASSOC);
+    $entries = $db->query("SELECT * $from" . ' ORDER BY id DESC LIMIT ' . LOG_BATCH . ' OFFSET ' . (($logPage - 1) * LOG_BATCH))->fetchAll(PDO::FETCH_ASSOC);
 }
 $active = 'settings';
+$isList = $tab !== 'account';
+$failedCreate = $error !== '' && ($_POST['action'] ?? '') === 'create';
+$typed = fn(string $key): string => $failedCreate && is_string($_POST[$key] ?? null) ? $_POST[$key] : '';
+function philippineTime(string $utc): string {
+    return (new DateTimeImmutable($utc, new DateTimeZone('UTC')))->setTimezone(new DateTimeZone('Asia/Manila'))->format('M j, Y g:i A');
+}
+function rowData(string $created, int $id, string ...$text): string {
+    return ' data-search="' . esc(mb_strtolower(implode(' ', $text))) . '" data-created="' . esc($created) . '" data-id="' . $id . '"';
+}
 ?>
 <!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Settings | Inventory Management System</title>
+<title><?= esc($tabs[$tab]) ?> | Settings | Inventory Management System</title>
 <link rel="stylesheet" href="frontend/style.css">
 </head>
 <body>
 <?php require __DIR__.'/../frontend/sidebar.php'; ?>
-<main>
-  <header class="settings-head">
-    <h1>Settings</h1>
-    <p class="muted">Manage your workspace.</p>
-  </header>
+<main class="settings<?= $isList ? ' register-page' : '' ?>">
+  <h1>Settings</h1>
   <nav class="tabs" aria-label="Settings sections">
     <?php foreach ($tabs as $key => $label): ?>
       <a href="settings.php?tab=<?= $key ?>"<?= $tab === $key ? ' class="active" aria-current="page"' : '' ?>><?= $label ?></a>
     <?php endforeach; ?>
   </nav>
-  <?php if ($error): ?><div class="notice error"><?= esc($error) ?></div><?php endif; ?>
+  <?php if ($error): ?><div class="notice error" role="alert"><?= esc($error) ?></div><?php endif; ?>
   <?php if ($message): ?><div class="notice" role="status"><?= esc($message) ?></div><?php endif; ?>
 
-  <?php if ($tab === 'appearance'): ?>
-    <section class="panel">
-      <h2>Appearance</h2>
-      <div class="setting">
-        <div><strong>Dark mode</strong><small class="muted">Saved in this browser.</small></div>
-        <span class="switch"><input id="theme-toggle" type="checkbox" aria-label="Dark mode"><span></span></span>
-      </div>
-    </section>
-
-  <?php elseif ($tab === 'password'): ?>
-    <section class="panel">
-      <h2>Change your password</h2>
-      <p class="muted">Use at least <?= MIN_PASSWORD ?> characters. A few unrelated words work well. Your other devices will be signed out.</p>
-      <form method="post" class="formgrid one">
-        <input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="change">
-        <input type="text" name="username" value="<?= esc($user['username']) ?>" autocomplete="username" hidden>
-        <label>Current password<input type="password" name="current" autocomplete="current-password" required></label>
-        <label>New password<input type="password" name="password" minlength="<?= MIN_PASSWORD ?>" autocomplete="new-password" required></label>
-        <label>Repeat new password<input type="password" name="repeat" minlength="<?= MIN_PASSWORD ?>" autocomplete="new-password" required></label>
-        <div><button class="button primary">Change password</button></div>
-      </form>
-    </section>
-
-  <?php elseif ($tab === 'accounts'): ?>
-    <section class="panel">
-      <h2>Accounts <span class="count"><?= count($accounts) ?></span></h2>
-      <?php foreach ($accounts as $account): ?>
-        <div class="accountrow">
-          <div><strong><?= esc($account['display_name']) ?></strong><small><?= esc($account['username']) ?> · <?= esc(ROLES[$account['role']] ?? $account['role']) ?></small></div>
-          <?php if ($account['reset_requested']): ?><span class="badge amber">Reset requested</span><?php endif; ?>
-          <span class="badge <?= $account['active'] ? 'green' : 'amber' ?>"><?= $account['active'] ? 'Active' : ($account['disabled_at'] ? 'Deactivated' : 'Pending') ?></span>
-          <?php if (!$account['active']): ?>
-            <form method="post"><input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="activate"><input type="hidden" name="id" value="<?= (int)$account['id'] ?>"><button class="button primary"><?= $account['disabled_at'] ? 'Reactivate' : 'Activate' ?></button></form>
-          <?php elseif ((int)$account['id'] !== (int)$user['id']): ?>
-            <form method="post" data-confirm="Deactivate this account? It will be signed out."><input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="deactivate"><input type="hidden" name="id" value="<?= (int)$account['id'] ?>"><button class="button danger">Deactivate</button></form>
-          <?php endif; ?>
-          <?php if ((int)$account['id'] !== (int)$user['id']): ?>
-          <details class="reset">
-            <summary class="button secondary">Change role</summary>
-            <form method="post" class="resetform"><input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="role"><input type="hidden" name="id" value="<?= (int)$account['id'] ?>"><select name="role" aria-label="Role"><option value="support"<?= $account['role'] === 'support' ? ' selected' : '' ?>>Support</option><option value="admin"<?= $account['role'] === 'admin' ? ' selected' : '' ?>>Admin</option></select><button class="button primary">Save</button></form>
-          </details>
-          <?php endif; ?>
-          <details class="reset">
-            <summary class="button secondary">Reset password</summary>
-            <form method="post" class="resetform"><input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="reset"><input type="hidden" name="id" value="<?= (int)$account['id'] ?>"><input name="password" type="password" minlength="15" placeholder="New password" autocomplete="new-password" required aria-label="New password"><button class="button primary">Save</button></form>
-          </details>
+  <?php if (!$isList): ?>
+    <div class="panel sections">
+      <section>
+        <div><h2>Profile</h2><p class="muted">Your role is set by a super administrator.</p></div>
+        <dl>
+          <div><dt>Name</dt><dd><?= esc($user['display_name']) ?></dd></div>
+          <div><dt>Username</dt><dd><?= esc($user['username']) ?></dd></div>
+          <div><dt>Role</dt><dd><?= esc(ROLES[$user['role']] ?? $user['role']) ?></dd></div>
+        </dl>
+      </section>
+      <section>
+        <div><h2>Theme</h2><p class="muted">Saved in this browser only.</p></div>
+        <div class="themes" role="radiogroup" aria-label="Theme">
+          <label><input type="radio" name="theme" value="light"><span class="theme-preview light" aria-hidden="true"><i></i><b></b></span>Light</label>
+          <label><input type="radio" name="theme" value="dark"><span class="theme-preview dark" aria-hidden="true"><i></i><b></b></span>Dark</label>
         </div>
-      <?php endforeach; ?>
-    </section>
-    <section class="panel">
-      <h2>Create account</h2>
-      <form method="post" class="formgrid two">
-        <input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="create">
-        <label>Name<input name="name" maxlength="100" required></label>
-        <label>Username<input name="username" minlength="3" maxlength="50" required></label>
-        <label>Temporary password<input type="password" name="password" minlength="15" autocomplete="new-password" required></label>
-        <label>Role<select name="role"><option value="support">Support</option><option value="admin">Admin</option></select></label>
-        <div><button class="button primary">Create account</button></div>
-      </form>
-    </section>
-
-  <?php elseif ($tab === 'log'): ?>
-    <section class="panel">
-      <h2>Security log</h2>
-      <p class="muted">Sign-ins, account changes and exports. Record changes are under Overview → View all activity.</p>
-      <?php if (!$entries): ?><div class="empty">No entries yet.</div><?php endif; ?>
-      <?php foreach ($entries as $entry): ?>
-        <div class="accountrow">
-          <div><strong><?= esc($entry['action']) ?></strong><small><?= esc($entry['actor']) ?><?= $entry['detail'] !== '' ? ' · ' . esc($entry['detail']) : '' ?></small></div>
-          <small class="muted"><?= esc($entry['created_at']) ?> UTC · <?= esc($entry['ip']) ?></small>
-        </div>
-      <?php endforeach; ?>
-      <div class="pagination"><span>Page <?= $logPage ?> of <?= $logPages ?></span><div>
-        <?php if ($logPage > 1): ?><a class="button secondary" href="settings.php?tab=log&amp;p=<?= $logPage - 1 ?>">Newer</a><?php endif; ?>
-        <?php if ($logPage < $logPages): ?><a class="button secondary" href="settings.php?tab=log&amp;p=<?= $logPage + 1 ?>">Older</a><?php endif; ?>
-      </div></div>
-    </section>
+      </section>
+      <section>
+        <div><h2>Password</h2><p class="muted">Use at least <?= MIN_PASSWORD ?> characters. A few unrelated words work well. Your other devices will be signed out.</p></div>
+        <form method="post" class="dialog-form">
+          <input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="change">
+          <input type="text" name="username" value="<?= esc($user['username']) ?>" autocomplete="username" hidden>
+          <label>Current password<input type="password" name="current" autocomplete="current-password" required></label>
+          <label>New password<input type="password" name="password" minlength="<?= MIN_PASSWORD ?>" autocomplete="new-password" required></label>
+          <label>Repeat new password<input type="password" name="repeat" minlength="<?= MIN_PASSWORD ?>" autocomplete="new-password" required></label>
+          <div><button class="button primary">Change password</button></div>
+        </form>
+      </section>
+    </div>
 
   <?php else: ?>
-    <section class="panel">
-      <h2>Deleted records <span class="count"><?= count($deleted) ?></span></h2>
-      <p class="muted">Deleted records are kept and can be restored.</p>
-      <?php if (!$deleted): ?><div class="empty">No deleted records.</div><?php endif; ?>
-      <?php foreach ($deleted as $item): $data = json_decode($item['data'], true) ?: []; ?>
-        <div class="accountrow">
-          <div><strong><?= esc($data['name'] ?? 'Record') ?></strong><small><?= esc(ucfirst($item['kind'])) ?> · Deleted <?= esc($item['deleted_at']) ?> UTC</small></div>
-          <form method="post" action="index.php"><input type="hidden" name="csrf" value="<?= esc($_SESSION['csrf']) ?>"><input type="hidden" name="kind" value="<?= esc($item['kind']) ?>"><input type="hidden" name="id" value="<?= (int)$item['id'] ?>"><input type="hidden" name="action" value="restore"><button class="button secondary">Restore</button></form>
+    <section class="panel register">
+      <div class="panelhead">
+        <div>
+          <h2><?= esc($tabs[$tab]) ?> <span class="count"><?= $tab === 'log' ? $logTotal : count($tab === 'accounts' ? $accounts : $deleted) ?></span></h2>
+          <p class="muted"><?= ['accounts' => 'People who can sign in, and what they can do.', 'deleted' => 'Deleted records are kept here and can be restored.', 'log' => 'Sign-ins, account changes and exports. Record changes are under Overview.'][$tab] ?></p>
         </div>
-      <?php endforeach; ?>
+        <div class="toolbar">
+          <?php if ($logPage > 1): ?><a class="button secondary" href="settings.php?tab=log&amp;q=<?= urlencode($logSearch) ?>&amp;p=<?= $logPage - 1 ?>">Newer entries</a><?php endif; ?>
+          <?php if ($logPage < $logPages): ?><a class="button secondary" href="settings.php?tab=log&amp;q=<?= urlencode($logSearch) ?>&amp;p=<?= $logPage + 1 ?>">Older entries</a><?php endif; ?>
+          <?php if ($tab === 'log'): ?><form><input type="hidden" name="tab" value="log"><input name="q" type="search" maxlength="100" value="<?= esc($logSearch) ?>" placeholder="Search, then press Enter" aria-label="Search the whole log"></form>
+          <?php else: ?><input id="search" type="search" placeholder="Search…" aria-label="Search this list"><?php endif; ?>
+          <?php if ($tab === 'accounts'): ?><button type="button" class="button primary" data-dialog="create-dialog">＋ &nbsp; Add account</button><?php endif; ?>
+        </div>
+      </div>
+      <div class="tablewrap"><table>
+      <?php if ($tab === 'accounts'): ?>
+        <thead><tr><th>Name / Username</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody>
+        <?php foreach ($accounts as $account):
+            $id = (int)$account['id']; $self = $id === (int)$user['id']; $name = esc($account['display_name']); $role = ROLES[$account['role']] ?? $account['role'];
+            $status = $account['active'] ? 'Active' : ($account['disabled_at'] ? 'Deactivated' : 'Pending'); ?>
+          <tr<?= rowData('', $id, $account['display_name'], $account['username'], $role, $status) ?>>
+            <td class="stacked"><strong><?= $name ?></strong><span><?= esc($account['username']) ?></span></td>
+            <td><?= esc($role) ?></td>
+            <td><span class="badge <?= ['Active' => 'green', 'Pending' => 'amber', 'Deactivated' => 'grey'][$status] ?>"><?= $status ?></span><?php if ($account['reset_requested']): ?> <span class="badge amber">Reset requested</span><?php endif; ?></td>
+            <td><?php if ($self): ?><span class="muted">This is you</span><?php else: ?><div class="row-actions">
+              <button type="button" class="icon-button" data-dialog="role-dialog" data-id="<?= $id ?>" data-name="<?= $name ?>" data-role="<?= esc($account['role']) ?>" data-role-name="<?= esc($role) ?>" data-tip="Change role" aria-label="Change role: <?= $name ?>"><?= navIcon('role') ?></button>
+              <button type="button" class="icon-button" data-dialog="reset-dialog" data-id="<?= $id ?>" data-name="<?= $name ?>" data-tip="Reset password" aria-label="Reset password: <?= $name ?>"><?= navIcon('licenses') ?></button>
+              <?php $next = $account['active'] ? ['deactivate', 'Deactivate', ' delete'] : ['activate', $account['disabled_at'] ? 'Reactivate' : 'Activate', '']; ?>
+              <form method="post"<?= $account['active'] ? ' data-confirm="Deactivate ' . $name . '? They will be signed out."' : '' ?>><input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="<?= $next[0] ?>"><input type="hidden" name="id" value="<?= $id ?>"><button class="icon-button<?= $next[2] ?>" data-tip="<?= $next[1] ?>" aria-label="<?= $next[1] ?>: <?= $name ?>"><?= navIcon('power') ?></button></form>
+            </div><?php endif; ?></td>
+          </tr>
+        <?php endforeach; ?>
+        </tbody>
+      <?php elseif ($tab === 'deleted'): ?>
+        <thead><tr><th>Item name / ID</th><th>List</th><th>Deleted</th><th>Actions</th></tr></thead>
+        <tbody>
+        <?php foreach ($deleted as $item): $data = json_decode($item['data'], true) ?: []; $name = $data['name'] ?? 'Record'; $ref = $data['asset_id'] ?? $data['sku'] ?? $data['provider'] ?? ''; ?>
+          <tr<?= rowData($item['deleted_at'], (int)$item['id'], $name, $ref, $item['kind'], philippineTime($item['deleted_at'])) ?>>
+            <td class="stacked"><strong><?= esc($name) ?></strong><span><?= esc($ref !== '' ? $ref : '—') ?></span></td>
+            <td><?= esc(ucfirst($item['kind'])) ?></td>
+            <td><?= philippineTime($item['deleted_at']) ?></td>
+            <td><div class="row-actions"><form method="post" action="index.php"><input type="hidden" name="csrf" value="<?= esc($_SESSION['csrf']) ?>"><input type="hidden" name="kind" value="<?= esc($item['kind']) ?>"><input type="hidden" name="id" value="<?= (int)$item['id'] ?>"><input type="hidden" name="action" value="restore"><button class="icon-button" data-tip="Restore" aria-label="Restore: <?= esc($name) ?>"><?= navIcon('restore') ?></button></form></div></td>
+          </tr>
+        <?php endforeach; ?>
+        </tbody>
+      <?php else: ?>
+        <thead><tr><th>Event / Details</th><th>Who</th><th>When</th><th>Address</th></tr></thead>
+        <tbody>
+        <?php foreach ($entries as $entry): ?>
+          <tr<?= rowData($entry['created_at'], (int)$entry['id']) ?>>
+            <td class="stacked"><strong><?= esc($entry['action']) ?></strong><?php if ($entry['detail'] !== ''): ?><span title="<?= esc($entry['detail']) ?>"><?= esc($entry['detail']) ?></span><?php endif; ?></td>
+            <td><?= esc($entry['actor']) ?></td>
+            <td><?= philippineTime($entry['created_at']) ?></td>
+            <td><?= esc($entry['ip']) ?></td>
+          </tr>
+        <?php endforeach; ?>
+        </tbody>
+      <?php endif; ?>
+      </table>
+      <?php if ($tab === 'deleted' && !$deleted): ?><div class="empty">No deleted records.</div><?php endif; ?>
+      <?php if ($tab === 'log' && !$entries): ?><div class="empty">Nothing in the log matches your search. <a class="textlink" href="settings.php?tab=log">Show all entries</a></div><?php endif; ?>
+      <div id="no-results" class="empty" hidden>Nothing matches your search.</div></div>
+      <div class="pagination" id="pagination" hidden><span id="page-summary" aria-live="polite"></span><div><button type="button" class="button secondary" id="prev-page">Previous</button> <button type="button" class="button secondary" id="next-page">Next</button></div></div>
     </section>
+  <?php endif; ?>
+
+  <?php if ($tab === 'accounts'): $roleOptions = '<option value="support">Support: view, add and edit</option><option value="admin">Admin: also delete and restore</option>'; ?>
+    <dialog id="create-dialog" class="report-dialog" aria-labelledby="create-title"<?= $failedCreate ? ' data-open' : '' ?>>
+      <h2 id="create-title">Add account</h2>
+      <?php if ($failedCreate): ?><div class="notice error"><?= esc($error) ?></div><?php endif; ?>
+      <form method="post" class="dialog-form">
+        <input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="create">
+        <label>Name<input name="name" maxlength="100" value="<?= esc($typed('name')) ?>" required></label>
+        <label>Username<input name="username" minlength="3" maxlength="50" value="<?= esc($typed('username')) ?>" autocomplete="off" required></label>
+        <label>Role<select name="role"><?= $typed('role') === 'admin' ? str_replace('value="admin"', 'value="admin" selected', $roleOptions) : $roleOptions ?></select></label>
+        <label>Temporary password<input type="password" name="password" minlength="<?= MIN_PASSWORD ?>" autocomplete="new-password" required><small class="muted">At least <?= MIN_PASSWORD ?> characters. They can change it under My account.</small></label>
+        <div class="dialog-actions"><button class="button primary">Add account</button><button type="button" class="button secondary" data-close>Cancel</button></div>
+      </form>
+    </dialog>
+    <dialog id="role-dialog" class="report-dialog" aria-labelledby="role-title">
+      <h2 id="role-title">Change role</h2><p class="muted" data-who></p>
+      <form method="post" class="dialog-form">
+        <input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="role"><input type="hidden" name="id" value="">
+        <label>New role<select name="role" required><option value="" disabled selected>Choose a role</option><?= $roleOptions ?></select></label>
+        <label class="check" data-demote hidden><input type="checkbox" name="demote" value="1">Remove super administrator access. This cannot be undone in the app.</label>
+        <div class="dialog-actions"><button class="button primary">Save role</button><button type="button" class="button secondary" data-close>Cancel</button></div>
+      </form>
+    </dialog>
+    <dialog id="reset-dialog" class="report-dialog" aria-labelledby="reset-title">
+      <h2 id="reset-title">Reset password</h2><p class="muted" data-who></p>
+      <form method="post" class="dialog-form">
+        <input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="reset"><input type="hidden" name="id" value="">
+        <label>Temporary password<input type="password" name="password" minlength="<?= MIN_PASSWORD ?>" autocomplete="new-password" required><small class="muted">At least <?= MIN_PASSWORD ?> characters. They will be signed out.</small></label>
+        <div class="dialog-actions"><button class="button primary">Reset password</button><button type="button" class="button secondary" data-close>Cancel</button></div>
+      </form>
+    </dialog>
   <?php endif; ?>
 </main>
 <script src="frontend/app.js"></script>
