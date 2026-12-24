@@ -21,7 +21,14 @@ function statusOf(string $kind, array $data): string {
     if ($kind === 'supplies') return (int)$data['quantity'] === 0 ? 'Out of stock' : (isLow($data) ? 'Low stock' : 'In stock');
     if ($data['renewal'] !== '' && $data['renewal'] < today()) return 'Overdue';
     if ($data['expiry'] !== '' && $data['expiry'] < today()) return 'Expired';
-    return $data['renewal'] !== '' && $data['renewal'] <= today('+' . RENEWAL_DAYS . ' days') ? 'Renews soon' : 'Active';
+    [$date, $expires] = nextDate($data);
+    if ($date === '' || $date > today('+' . RENEWAL_DAYS . ' days')) return 'Active';
+    return $expires ? 'Expires soon' : 'Renews soon';
+}
+// The date a license needs attention, and whether it is the expiry date: the renewal date, unless it expires sooner or has only an expiry date.
+function nextDate(array $data): array {
+    $expires = $data['expiry'] !== '' && ($data['renewal'] === '' || $data['expiry'] < $data['renewal']);
+    return [$expires ? $data['expiry'] : $data['renewal'], $expires];
 }
 function isLow(array $data): bool { return $data['reorder'] !== '' && (int)$data['quantity'] <= (int)$data['reorder']; }
 function lastAudit(array $record): string { return $record['last_audit'] ? philippineTime($record['last_audit'], 'Y-m-d') : ''; }
@@ -45,8 +52,8 @@ function jobs(array $records): array {
         if (isLow($d)) $add('Reorder', 'supplies', $r, (int)$d['quantity'] === 0 ? 'None left' : "{$d['quantity']} left, reorder at {$d['reorder']}", (int)$d['quantity'] - (int)$d['reorder'], (int)$d['quantity'] === 0);
     }
     foreach ($records['licenses'] as $r) {
-        $date = $r['data']['renewal'];
-        if ($date !== '' && $date <= today('+' . RENEWAL_DAYS . ' days')) $add('Renewals', 'licenses', $r, dueText($date), $date, $date < today());
+        [$date, $expires] = nextDate($r['data']);
+        if ($date !== '' && $date <= today('+' . RENEWAL_DAYS . ' days')) $add('Renewals', 'licenses', $r, $expires ? ($date < today() ? 'Expired ' : 'Expires ') . niceDate($date) : dueText($date), $date, $date < today());
     }
     foreach ($records['assets'] as $r) {
         $d = $r['data'];

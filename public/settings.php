@@ -72,7 +72,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'accounts') try {
     $id = (int)($_POST['id'] ?? 0);
     $pass = $_POST['password'] ?? '';
     $role = $_POST['role'] ?? '';
-    if (!in_array($action, ['create', 'activate', 'reset', 'role', 'deactivate', 'reject'], true)) throw new Exception('Invalid action.');
+    if (!in_array($action, ['create', 'activate', 'reset', 'role', 'deactivate', 'reject', 'name'], true)) throw new Exception('Invalid action.');
     if (in_array($action, ['create', 'role'], true) && !in_array($role, ['support', 'admin'], true)) throw new Exception('Choose Admin or Support.');
     if ($action === 'create') {
         $name = trim($_POST['name'] ?? '');
@@ -82,6 +82,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'accounts') try {
         $q = $db->prepare('SELECT username,role FROM accounts WHERE id=?');
         $q->execute([$id]);
         [$username, $oldRole] = $q->fetch(PDO::FETCH_NUM) ?: throw new Exception('Account not found.');
+        if ($action === 'name') {
+            [$name, $was] = [typedText($_POST, 'name'), typedText($_POST, 'was')];
+            if ($name === '') throw new Exception('Enter a name.');
+            checkNames($name, $username);
+        }
         if ($action === 'role' && $oldRole === 'superadmin' && ($_POST['demote'] ?? '') !== '1') throw new Exception('Tick the box to confirm removing super administrator access.');
     }
     if ($id === (int)$user['id'] && $action === 'role') throw new Exception('You cannot change your own role.');
@@ -91,7 +96,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'accounts') try {
         checkPassword($pass, $username);
         $hash = password_hash($pass, PASSWORD_DEFAULT);
     }
-    $message = saveTogether($db, function () use ($db, $action, $id, $role, $username, &$name, &$hash) {
+    $message = saveTogether($db, function () use ($db, $action, $id, $role, $username, &$name, &$was, &$hash) {
         $label = "Username: $username";
         switch ($action) {
             case 'create':
@@ -116,12 +121,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'accounts') try {
                 $db->prepare('UPDATE accounts SET role=? WHERE id=?')->execute([$role, $id]);
                 audit('Role changed', "$label, role: " . ROLES[$role]);
                 return 'Role changed.';
+            case 'name':
+                $q = $db->prepare('SELECT display_name FROM accounts WHERE id=?');
+                $q->execute([$id]);
+                $now = (string)$q->fetchColumn();
+                if ($was !== $now) throw new Exception("This name was changed to $now after you opened the page, so nothing was saved. Check it, then try again.");
+                $db->prepare('UPDATE accounts SET display_name=? WHERE id=?')->execute([$name, $id]);
+                audit('Account name changed', "$label, name: $now → $name");
+                return 'Name saved. Earlier history keeps the old name.';
             case 'deactivate':
                 $db->prepare('UPDATE accounts SET is_active=0,disabled_at=UTC_TIMESTAMP(),session_version=session_version+1 WHERE id=?')->execute([$id]);
                 audit('Account deactivated', $label);
                 return 'Account deactivated.';
         }
     });
+    if ($action === 'name' && $id === (int)$user['id']) $user['display_name'] = $name; // shown in the side bar
 } catch (Throwable $e) {
     $error = userMessage($e);
 }
@@ -156,8 +170,10 @@ if ($tab === 'log') {
 $active = 'settings';
 $todoCount = count(jobs(allRecords($db)));
 $isList = !in_array($tab, ['account', 'logo', 'activity'], true);
-$failedCreate = $error !== '' && ($_POST['action'] ?? '') === 'create';
-$typed = fn(string $key): string => $failedCreate && is_string($_POST[$key] ?? null) ? $_POST[$key] : '';
+// A refused form is opened again with what was typed, and the reason inside it.
+$refused = $error !== '' && is_string($_POST['action'] ?? null) ? $_POST['action'] : '';
+$typed = fn(string $action, string $key): string => $refused === $action && is_string($_POST[$key] ?? null) ? $_POST[$key] : '';
+$reason = fn(string $action): string => $refused === $action ? '<div class="notice error">' . esc($error) . '</div>' : '';
 function rowData(string $created, int $id, string ...$text): string {
     return ' data-search="' . esc(mb_strtolower(implode(' ', $text))) . '" data-created="' . esc($created) . '" data-id="' . $id . '"';
 }
@@ -258,16 +274,19 @@ function rowData(string $created, int $id, string ...$text): string {
             $id = (int)$account['id']; $self = $id === (int)$user['id']; $name = esc($account['display_name']); $role = ROLES[$account['role']] ?? $account['role'];
             $status = $account['active'] ? 'Active' : ($account['disabled_at'] ? 'Deactivated' : 'Pending'); ?>
           <tr<?= rowData('', $id, $account['display_name'], $account['username'], $role, $status) ?>>
-            <td class="stacked"><strong><?= $name ?></strong><span><?= esc($account['username']) ?></span></td>
+            <td class="stacked"><strong><?= $name ?></strong><span><?= esc($account['username']) ?><?= $self ? ' (you)' : '' ?></span></td>
             <td><?= esc($role) ?></td>
             <td><?= badge($status) ?><?php if ($account['reset_requested']): ?> <?= badge('Reset requested') ?><?php endif; ?></td>
-            <td class="rowtools"><?php if ($self): ?><span class="muted">This is you</span><?php else: ?><div class="row-actions">
+            <td class="rowtools"><div class="row-actions">
+              <button type="button" class="icon-button" data-dialog="name-dialog" data-id="<?= $id ?>" data-name="<?= $name ?>" data-values="<?= esc(json_encode(['name' => $account['display_name'], 'was' => $account['display_name']])) ?>" data-tip="Edit name" aria-label="Edit name: <?= $name ?>"><?= icon('edit') ?></button>
+              <?php if (!$self): ?>
               <button type="button" class="icon-button" data-dialog="role-dialog" data-id="<?= $id ?>" data-name="<?= $name ?>" data-role="<?= esc($account['role']) ?>" data-role-name="<?= esc($role) ?>" data-tip="Change role" aria-label="Change role: <?= $name ?>"><?= icon('role') ?></button>
               <button type="button" class="icon-button" data-dialog="reset-dialog" data-id="<?= $id ?>" data-name="<?= $name ?>" data-tip="Reset password" aria-label="Reset password: <?= $name ?>"><?= icon('licenses') ?></button>
               <?php $next = $account['active'] ? ['deactivate', 'Deactivate', ' delete'] : ['activate', $account['disabled_at'] ? 'Reactivate' : 'Activate', '']; ?>
               <form method="post"<?= $account['active'] ? ' data-confirm="Deactivate ' . $name . '? They will be signed out." data-confirm-button="Deactivate"' : '' ?>><input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="<?= $next[0] ?>"><input type="hidden" name="id" value="<?= $id ?>"><button class="icon-button<?= $next[2] ?>" data-tip="<?= $next[1] ?>" aria-label="<?= $next[1] ?>: <?= $name ?>"><?= icon('power') ?></button></form>
               <?php if ($status === 'Pending'): ?><form method="post" data-confirm="Reject the request from <?= $name ?>? It will be removed." data-confirm-button="Reject"><input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="reject"><input type="hidden" name="id" value="<?= $id ?>"><button class="icon-button delete" data-tip="Reject" aria-label="Reject: <?= $name ?>"><?= icon('delete') ?></button></form><?php endif; ?>
-            </div><?php endif; ?></td>
+              <?php endif; ?>
+            </div></td>
           </tr>
         <?php endforeach; ?>
         </tbody>
@@ -322,13 +341,14 @@ function rowData(string $created, int $id, string ...$text): string {
     </section>
   <?php endif; ?>
 
-  <?php if ($tab === 'lists'): $nameFields = '<label class="field">Name<input name="name" maxlength="' . ($list === 'employees' ? 140 : 200) . '" required></label>' . ($list === 'employees' ? '<label class="field">Employee number (optional)<input name="code" maxlength="50" autocomplete="off"><small class="muted">Needed when two people have the same name.</small></label>' : ''); ?>
+  <?php if ($tab === 'lists'): $nameFields = fn(string $action): string => '<label class="field">Name<input name="name" maxlength="' . ($list === 'employees' ? 140 : 200) . '" value="' . esc($typed($action, 'name')) . '" required></label>' . ($list === 'employees' ? '<label class="field">Employee number (optional)<input name="code" maxlength="50" value="' . esc($typed($action, 'code')) . '" autocomplete="off"><small class="muted">Needed when two people have the same name.</small></label>' : ''); ?>
     <?php foreach (['add' => ['add-name-dialog', 'Add name', 'Add name'], 'rename' => ['rename-dialog', 'Edit name', 'Save']] as $action => [$dialog, $title, $button]): ?>
-    <dialog id="<?= $dialog ?>" aria-labelledby="<?= $dialog ?>-title">
-      <h2 id="<?= $dialog ?>-title"><?= $title ?></h2><?php if ($action === 'rename'): ?><p class="muted" data-who></p><?php endif; ?>
+    <dialog id="<?= $dialog ?>" aria-labelledby="<?= $dialog ?>-title"<?= $refused === $action ? ' data-open' : '' ?>>
+      <h2 id="<?= $dialog ?>-title"><?= $title ?></h2><?php if ($action === 'rename'): ?><p class="muted" data-who><?= $refused === 'rename' ? 'For ' . esc($typed('rename', 'was')) : '' ?></p><?php endif; ?>
+      <?= $reason($action) ?>
       <form method="post" class="dialog-form">
-        <input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="<?= $action ?>"><?php if ($action === 'rename'): ?><input type="hidden" name="id" value=""><input type="hidden" name="was" value=""><?php endif; ?>
-        <?= $nameFields ?>
+        <input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="<?= $action ?>"><?php if ($action === 'rename'): ?><input type="hidden" name="id" value="<?= esc($typed('rename', 'id')) ?>"><input type="hidden" name="was" value="<?= esc($typed('rename', 'was')) ?>"><?php endif; ?>
+        <?= $nameFields($action) ?>
         <div class="dialog-actions"><button type="button" class="button secondary" data-close>Cancel</button><button class="button primary"><?= $button ?></button></div>
       </form>
     </dialog>
@@ -344,16 +364,25 @@ function rowData(string $created, int $id, string ...$text): string {
     </dialog>
   <?php endif; ?>
   <?php if ($tab === 'accounts'): $roleOptions = '<option value="support">Support: view, add and edit</option><option value="admin">Admin: also delete and restore</option>'; ?>
-    <dialog id="create-dialog" aria-labelledby="create-title"<?= $failedCreate ? ' data-open' : '' ?>>
+    <dialog id="create-dialog" aria-labelledby="create-title"<?= $refused === 'create' ? ' data-open' : '' ?>>
       <h2 id="create-title">Add account</h2>
-      <?php if ($failedCreate): ?><div class="notice error"><?= esc($error) ?></div><?php endif; ?>
+      <?= $reason('create') ?>
       <form method="post" class="dialog-form">
         <input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="create">
-        <label class="field">Name<input name="name" maxlength="100" value="<?= esc($typed('name')) ?>" required></label>
-        <label class="field">Username<input name="username" minlength="3" maxlength="50" value="<?= esc($typed('username')) ?>" autocomplete="off" required></label>
-        <label class="field">Role<select name="role"><?= $typed('role') === 'admin' ? str_replace('value="admin"', 'value="admin" selected', $roleOptions) : $roleOptions ?></select></label>
+        <label class="field">Name<input name="name" maxlength="100" value="<?= esc($typed('create', 'name')) ?>" required></label>
+        <label class="field">Username<input name="username" minlength="3" maxlength="50" value="<?= esc($typed('create', 'username')) ?>" autocomplete="off" required></label>
+        <label class="field">Role<select name="role"><?= $typed('create', 'role') === 'admin' ? str_replace('value="admin"', 'value="admin" selected', $roleOptions) : $roleOptions ?></select></label>
         <label class="field">Temporary password<input type="password" name="password" minlength="<?= MIN_PASSWORD ?>" autocomplete="new-password" required><small class="muted">At least <?= MIN_PASSWORD ?> characters. They can change it under My account.</small></label>
         <div class="dialog-actions"><button type="button" class="button secondary" data-close>Cancel</button><button class="button primary">Add account</button></div>
+      </form>
+    </dialog>
+    <dialog id="name-dialog" aria-labelledby="name-title"<?= $refused === 'name' ? ' data-open' : '' ?>>
+      <h2 id="name-title">Edit name</h2><p class="muted" data-who><?= $refused === 'name' ? 'For ' . esc($typed('name', 'was')) : '' ?></p>
+      <?= $reason('name') ?>
+      <form method="post" class="dialog-form">
+        <input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="name"><input type="hidden" name="id" value="<?= esc($typed('name', 'id')) ?>"><input type="hidden" name="was" value="<?= esc($typed('name', 'was')) ?>">
+        <label class="field">Name<input name="name" maxlength="100" value="<?= esc($typed('name', 'name')) ?>" required><small class="muted">Used from now on. Earlier history keeps the old name.</small></label>
+        <div class="dialog-actions"><button type="button" class="button secondary" data-close>Cancel</button><button class="button primary">Save</button></div>
       </form>
     </dialog>
     <dialog id="role-dialog" aria-labelledby="role-title">

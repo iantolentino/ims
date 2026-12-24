@@ -82,6 +82,7 @@ if ($kind) {
     $view = (int)$text('view') ? findRecord($db, $kind, (int)$text('view')) : null;
     $edit = (int)$text('edit') ? findRecord($db, $kind, (int)$text('edit')) : null;
 }
+$missing = $kind && $error === '' && (($text('view') !== '' && !$view) || ($text('edit') !== '' && !$edit));
 $isForm = $kind && ($edit || isset($_GET['new']));
 $file = $isForm ? 'form' : ($kind ? 'list' : ($page === 'dashboard' ? ($text('tab') === 'locations' ? 'locations' : 'overview') : $page));
 $title = $kind ? PAGE_TITLES[$kind] : ['dashboard' => 'Overview', 'todo' => 'To do'][$page];
@@ -106,6 +107,7 @@ $refused = $error !== '' && in_array($posted('action'), ['event', 'bulk'], true)
 <main id="main" class="page-<?= $file ?>">
   <?= backupWarning($backupFailed, $user) ?>
   <?php if ($error && !$refused): ?><div class="notice error" role="alert"><?= esc($error) ?></div><?php endif; ?>
+  <?php if ($missing): ?><div class="notice error" role="alert">This record was deleted or does not exist.</div><?php endif; ?>
   <?php require __DIR__ . "/../frontend/pages/$file.php"; ?>
 </main>
 <?php if ($flash): ?><div class="toast" role="status"><?= esc($flash) ?></div><?php endif; ?>

@@ -8,7 +8,7 @@ $initials = '';
 foreach (array_slice(preg_split('/\s+/', trim($user['display_name'])), 0, 2) as $part) $initials .= mb_strtoupper(mb_substr($part, 0, 1));
 ?>
 <a class="skip" href="#main">Skip to content</a>
-<div class="side" data-idle="<?= IDLE_SECONDS ?>">
+<div class="side" data-idle="<?= IDLE_SECONDS ?>" data-session="<?= substr(hash('sha256', csrf()), 0, 16) ?>">
   <a class="brand" href="index.php"><?= logoImage('brandlogo') ?></a>
   <a class="who" href="settings.php"><span class="avatar" aria-hidden="true"><?= esc($initials) ?></span><span><strong><?= esc($user['display_name']) ?></strong><small><?= esc(ROLES[$user['role']] ?? $user['role']) ?></small></span></a>
   <nav aria-label="Main">

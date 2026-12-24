@@ -329,7 +329,8 @@ check('details, type and quantity are kept', str_contains($reply, 'My long note<
 check('the form stays open', str_contains($reply, 'data-open="Issue"') && str_contains($reply, 'Not enough stock'));
 
 echo 'Several records at once'.PHP_EOL;
-$bulk = fn(Browser $b, string $kind, array $ids, string $type, array $fields = []) => $b->send("index.php?page=$kind", ['action' => 'bulk', 'event_type' => $type, 'ids' => implode(',', $ids), 'id' => ''] + $fields + $b->hidden("index.php?page=$kind&view=$ids[0]", 'event'));
+$stamps = fn(string $kind, array $ids) => implode(',', array_map(fn($id) => findRecord($db, $kind, $id)['version'] ?? '', $ids));
+$bulk = fn(Browser $b, string $kind, array $ids, string $type, array $fields = []) => $b->send("index.php?page=$kind", ['action' => 'bulk', 'event_type' => $type, 'ids' => implode(',', $ids), 'id' => ''] + $fields + ['stamps' => $stamps($kind, $ids)] + $b->hidden("index.php?page=$kind&view=$ids[0]", 'event'));
 $told = fn(Browser $b, string $text) => str_contains($b->send('index.php'), $text);
 $set = array_map(fn($n) => add($helper, 'assets', ['asset_id' => "M$n", 'name' => "Monitor $n", 'site' => 'Main']), [1, 2, 3]);
 $of = fn(string $name) => array_map(fn($id) => field('assets', $id, $name), $set);
@@ -613,6 +614,74 @@ $boss->send('index.php');
 $signedOut = str_contains($boss->location, 'login.php');
 $boss->login('boss', $new);
 check('it signs out the old sessions and is in the security log', $signedOut && str_contains($boss->location, 'index.php') && value("SELECT COUNT(*) FROM audit_log WHERE action='Password reset' AND detail LIKE '%boss%terminal%'") === 1);
+
+echo 'Findings from the third audit'.PHP_EOL;
+[$first, $second] = array_map(fn($n) => add($manager, 'assets', ['asset_id' => "T$n", 'name' => "Phone $n", 'status' => 'In use', 'employee' => 'Omar', 'site' => 'Main']), [1, 2]);
+$two = [$first, $second];
+$old = $stamps('assets', $two);
+act($manager, 'assets', $second, 'Return');
+act($manager, 'assets', $second, 'Assignment', ['employee' => 'Lea']);
+$reply = $bulk($manager, 'assets', $two, 'Return', ['stamps' => $old]);
+check('an old page cannot return an asset given to someone else', str_contains($reply, 'Phone 2 (T2)') && field('assets', $second, 'employee') === 'Lea');
+check('and the other selected assets are not changed either', field('assets', $first, 'employee') === 'Omar');
+check('a form without the versions is refused', str_contains($bulk($manager, 'assets', $two, 'Return', ['stamps' => '']), 'Nothing was saved') && field('assets', $first, 'employee') === 'Omar');
+$old = $stamps('assets', $two);
+act($manager, 'assets', $first, 'Transfer', ['site' => 'North', 'room' => '5']);
+$bulk($manager, 'assets', $two, 'Transfer', ['site' => 'South', 'stamps' => $old]);
+check('an old page cannot move an asset again', field('assets', $first, 'site') === 'North' && field('assets', $second, 'site') === 'Main');
+$bulk($manager, 'assets', $two, 'Return');
+check('it works from the latest page', field('assets', $first, 'employee') . field('assets', $second, 'employee') === '');
+$plan2 = add($manager, 'licenses', ['name' => 'Fonts', 'provider' => 'Type Co', 'renewal' => '2030-01-01']);
+$old = $stamps('licenses', [$plan2]);
+act($manager, 'licenses', $plan2, 'Renewal', ['renewal' => '2032-01-01']);
+$bulk($manager, 'licenses', [$plan2], 'Renewal', ['renewal' => '2031-01-01', 'stamps' => $old]);
+check('an old page cannot undo a renewal', field('licenses', $plan2, 'renewal') === '2032-01-01');
+
+$day = fn(string $change) => (new DateTimeImmutable($change, new DateTimeZone('Asia/Manila')))->format('Y-m-d');
+$ends = fn(string $name, array $dates) => add($manager, 'licenses', ['name' => $name, 'provider' => 'Type Co'] + $dates);
+$soon = $ends('Ends soon', ['expiry' => $day('+3 days')]);
+$ends('Ended already', ['expiry' => $day('-1 day')]);
+$ends('Ends first', ['expiry' => $day('+5 days'), 'renewal' => $day('+400 days')]);
+$ends('Ends much later', ['expiry' => $day('+400 days')]);
+$ends('No dates', []);
+$job = function (string $name) use (&$todo): string { return preg_match('~<a class="line"[^>]*>(?:(?!</a>).)*<strong>'.$name.'</strong>(?:(?!</a>).)*</a>~s', $todo, $m) ? $m[0] : ''; };
+$todo = $manager->send('index.php?page=todo&group=Renewals');
+check('a license that expires soon is in To do', str_contains($job('Ends soon'), 'Expires ') && str_contains($job('Ends soon'), 'Expires soon'));
+check('so is one that expired', str_contains($job('Ended already'), 'Expired '));
+check('and one that expires before it renews', $job('Ends first') !== '');
+check('but not one with a later date or no date', $job('Ends much later') === '' && $job('No dates') === '');
+act($manager, 'licenses', $soon, 'Renewal', ['renewal' => $day('+365 days'), 'expiry' => $day('+365 days')]);
+$todo = $manager->send('index.php?page=todo&group=Renewals');
+check('renewing it finishes the job', $job('Ends soon') === '');
+
+$visitor = new Browser;
+$typedIn = fn(string $page, string $name, string $value): bool => (bool)preg_match('~name="'.$name.'"[^>]*value="'.preg_quote($value, '~').'"~', $page);
+$reply = $visitor->send($login, ['username' => 'nobodyhere', 'password' => 'wrong password here'] + $visitor->hidden($login, 'login'));
+check('a refused sign-in keeps the username', $typedIn($reply, 'username', 'nobodyhere') && !str_contains($reply, 'wrong password here'));
+$reply = $visitor->send($login, ['display_name' => 'Típo "Q"', 'username' => 'typeduser', 'password' => 'short'] + $visitor->hidden("$login?mode=register", 'register'));
+check('a refused account request keeps the name and username', $typedIn($reply, 'display_name', 'Típo &quot;Q&quot;') && $typedIn($reply, 'username', 'typeduser'));
+$db->exec('DELETE FROM login_failures');
+$reply = $lists('sites', $manager, ['name' => 'main']);
+check('a refused new name keeps its form open', (bool)preg_match('~id="add-name-dialog"[^>]*data-open~', $reply) && $typedIn($reply, 'name', 'main'));
+$reply = $lists('employees', $manager, ['action' => 'rename', 'id' => $idOf('employees', 'Lea'), 'name' => 'Omar', 'code' => '']);
+check('so does a refused edit', (bool)preg_match('~id="rename-dialog"[^>]*data-open~', $reply) && $typedIn($reply, 'name', 'Omar') && $typedIn($reply, 'was', 'Lea') && $typedIn($reply, 'id', (string)$idOf('employees', 'Lea')));
+
+$gone = 'was deleted or does not exist';
+check('a missing record is explained', str_contains($manager->send('index.php?page=assets&view=99999'), $gone) && str_contains($manager->send('index.php?page=assets&edit=99999'), $gone));
+check('a record that is there has no such message', !str_contains($manager->send("index.php?page=assets&view=$first"), $gone) && !str_contains($manager->send('index.php?page=assets'), $gone));
+
+$idOfAccount = fn(string $username): int => (int)value('SELECT id FROM accounts WHERE username='.$db->quote($username));
+$nameOf = fn(string $username): string => value('SELECT display_name FROM accounts WHERE username='.$db->quote($username));
+$fixName = fn(Browser $b, string $username, string $name, ?string $was = null): string => $b->send($accounts, ['action' => 'name', 'id' => $idOfAccount($username), 'name' => $name, 'was' => $was ?? $nameOf($username)] + $boss->hidden($accounts, 'create'));
+$before = $nameOf('finefine');
+$fixName($boss, 'finefine', 'Fine Reyes');
+check('a super administrator can correct a name', $nameOf('finefine') === 'Fine Reyes' && value("SELECT COUNT(*) FROM audit_log WHERE action='Account name changed' AND detail LIKE '%finefine%$before%Fine Reyes%'") === 1);
+check('an old page cannot undo a newer name', str_contains($fixName($boss, 'finefine', 'Older', $before), 'changed to Fine Reyes') && $nameOf('finefine') === 'Fine Reyes');
+$reply = $fixName($boss, 'finefine', '');
+check('an empty name is refused and the form stays open', $nameOf('finefine') === 'Fine Reyes' && (bool)preg_match('~id="name-dialog"[^>]*data-open~', $reply));
+check('they can correct their own, and it shows at once', str_contains($fixName($boss, 'boss', 'Big Boss'), '<strong>Big Boss</strong><small>') && $nameOf('boss') === 'Big Boss');
+$fixName($manager, 'finefine', 'Nope');
+check('an admin cannot', $manager->status === 403 && $nameOf('finefine') === 'Fine Reyes');
 
 echo 'Optional findings from the second audit'.PHP_EOL;
 [$stays, $leaves] = array_map(fn($n) => add($helper, 'assets', ['asset_id' => "R$n", 'name' => 'Lamp', 'status' => 'In storage', 'site' => 'East', 'room' => '9', 'serial' => 'SAME-1']), [1, 2]);

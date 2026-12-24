@@ -11,7 +11,7 @@ const SECTIONS = [
     'licenses' => ['Subscription' => ['name', 'provider', 'location', 'cost', 'frequency', 'renewal', 'expiry'], 'Seats' => ['seats', 'assigned', 'assignments'], 'Documents' => ['documents', 'notes']],
 ];
 const TONES = [
-    'good' => ['In storage', 'In stock', 'Active', 'Shown'], 'info' => ['In use'], 'warn' => ['Under repair', 'Low stock', 'Renews soon', 'Pending', 'Reset requested'],
+    'good' => ['In storage', 'In stock', 'Active', 'Shown'], 'info' => ['In use'], 'warn' => ['Under repair', 'Low stock', 'Renews soon', 'Expires soon', 'Pending', 'Reset requested'],
     'bad' => ['Lost', 'Out of stock', 'Overdue', 'Expired'], 'off' => ['Retired', 'Deactivated', 'Hidden'],
 ];
 const NOT_SET = '__unassigned__'; // in a link or filter, for records where the field is blank
@@ -224,7 +224,7 @@ function recordTable(string $kind, array $records, array $only = [], bool $tools
     $right = ['cost', 'quantity'];
     $html = '<div class="tablebox"><table class="records"><thead><tr>' . ($tools ? '<th class="pick"><label><input type="checkbox" id="pick-page" aria-label="Select all on this page"></label></th>' : '');
     foreach ($columns as $key => [$label, , , $number]) $html .= "<th class=\"col-$key" . (in_array($key, $right, true) ? ' num' : '') . '"><button type="button" data-sort' . ($number ? '="number"' : '') . ">$label</button></th>";
-    $html .= ($tools ? '<th><span class="sr">Actions</span></th>' : '') . '</tr></thead><tbody>';
+    $html .= ($tools ? '<th class="rowtools"><span class="sr">Actions</span></th>' : '') . '</tr></thead><tbody>';
     foreach ($records as $r) {
         $d = $r['data'];
         $html .= '<tr data-row data-search="' . esc(searchText($r)) . '" data-created="' . esc($r['created_at']) . '" data-status="' . esc(statusOf($kind, $d)) . '" data-location="' . esc(placeOf($kind, $d)) . '" data-group="' . esc($d[$kind === 'licenses' ? 'provider' : 'category']) . '"' . recordAttributes($kind, $r) . ((int)$r['id'] === $open ? ' class="on"' : '') . '>';

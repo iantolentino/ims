@@ -175,6 +175,7 @@ function changeSeveral(PDO $db, string $kind, string $type, array $input): strin
     $ids = idList(typedText($input, 'ids'));
     if ($type !== 'Audit' && count($ids) > MAX_BULK) throw new Exception('Change up to ' . MAX_BULK . ' records at a time.');
     $seen = explode(',', typedText($input, 'seen')); // the quantities on the page, in the order of the ids
+    $stamps = explode(',', typedText($input, 'stamps')); // and the version of each record
     $room = isset($input['in_site']) ? [typedText($input, 'in_site'), typedText($input, 'in_room')] : null; // sent by a room audit
     [$saved, $skipped, $moved] = [0, 0, 0];
     foreach ($ids as $i => $id) {
@@ -182,6 +183,8 @@ function changeSeveral(PDO $db, string $kind, string $type, array $input): strin
         if ($type !== 'Delete' && !activityFits($kind, $type, $record['data'])) { $skipped++; continue; }
         if ($room && [$record['data']['site'], $record['data']['room']] !== $room) { $moved++; continue; }
         try {
+            // Supplies check their own quantity, and a room audit has checked the room above.
+            if ($kind !== 'supplies' && $type !== 'Delete' && !$room && ($stamps[$i] ?? '') !== (string)$record['version']) throw new Exception('This was changed after you opened the page. Check its latest details, then try again.');
             if ($type === 'Delete') deleteRecord($db, $kind, $id);
             else recordActivity($db, $kind, $record, $type, ['amount' => $amounts[$id] ?? '', 'seen' => $seen[$i] ?? ''] + $input);
         } catch (Exception $e) {

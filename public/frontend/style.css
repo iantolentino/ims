@@ -143,6 +143,7 @@ th button:hover{color:var(--ink)}
 .records .rowtools>div{overflow:visible}
 .records td .level{margin-top:4px}
 .records tr:last-child td{border-bottom:0}
+.records tbody tr{background:var(--surface)}
 .records tbody tr:hover{background:var(--hover)}
 tr[data-row]{cursor:pointer}
 .records tr.on,.records tr.picked{background:var(--accent-soft)}
@@ -150,6 +151,9 @@ tr[data-row]{cursor:pointer}
 .records .pick{width:44px;height:1px;padding:0}
 .pick label{display:grid;place-items:center;height:100%;min-height:36px;cursor:pointer}
 .rowtools{width:1%}
+/* The buttons stay in view when a table is wider than the window. */
+.records .rowtools{position:sticky;right:0;z-index:1}
+.records td.rowtools{background:inherit}
 .row-actions{display:flex}
 .stacked{max-width:420px}
 .stacked strong,.stacked span{display:block;font-weight:600}
@@ -307,6 +311,10 @@ html[data-theme=dark] .toast{background:#e3eaee;color:#11181c}
 .themes input:focus-visible+.theme-preview{outline:3px solid var(--link);outline-offset:3px}
 
 /* Smaller screens */
+@media(min-width:901px) and (max-width:1440px){
+  [data-kind=assets] .col-cost{display:none} /* it is in the record's details */
+  [data-kind=assets] .records td>div{max-width:260px}
+}
 @media(max-width:1100px){
   .board{grid-template-columns:minmax(0,1fr)}
   .three{grid-template-columns:180px minmax(0,1fr) minmax(0,1.2fr)}
@@ -352,6 +360,7 @@ html[data-theme=dark] .toast{background:#e3eaee;color:#11181c}
   .records .rowtools{position:absolute;top:8px;right:8px;width:auto}
   .records .pick{position:absolute;top:8px;right:52px;width:44px;height:44px}
   .page-settings .records tr:has(.row-actions>:nth-child(3)) .stacked{padding-right:184px}
+  .page-settings .records tr:has(.row-actions>:nth-child(5)) .stacked{padding-right:228px}
 }
 @media(max-width:560px){
   .strip{grid-template-columns:1fr 1fr}

@@ -82,6 +82,7 @@ if($_SERVER['REQUEST_METHOD']==='POST')try{
  $error=userMessage($e);
  $mode=is_string($_POST['action']??null)?$_POST['action']:$mode;
 }
+$typed=fn(string $key):string=>$error!=='' && is_string($_POST[$key]??null)?$_POST[$key]:''; // a refused form keeps what was typed, except the password
 ?>
 <!doctype html>
 <html lang="en">
@@ -110,10 +111,10 @@ if($_SERVER['REQUEST_METHOD']==='POST')try{
       <input type="hidden" name="action" value="<?= $setup?'setup':esc($mode) ?>">
       <?php if($setup||$mode==='register'):?>
         <label for="display_name">Full name</label>
-        <div class="field"><input id="display_name" name="display_name" maxlength="100" required autocomplete="name"></div>
+        <div class="field"><input id="display_name" name="display_name" maxlength="100" value="<?=esc($typed('display_name'))?>" required autocomplete="name"></div>
       <?php endif;?>
       <label for="username">Username</label>
-      <div class="field"><input id="username" name="username" maxlength="50" required autocomplete="username"></div>
+      <div class="field"><input id="username" name="username" maxlength="50" value="<?=esc($typed('username'))?>" required autocomplete="username"></div>
       <?php if($mode!=='forgot'||$setup):?>
         <label for="password">Password</label>
         <div class="field">

@@ -162,6 +162,7 @@ function openAction(type, records, { keep = false, amounts = {}, bulk = false } 
   form.elements.stamp.value = bulk ? '' : first.dataset.stamp;
   form.elements.seen.value = records.map(record => record.dataset.quantity).join(',');
   form.elements.ids.value = bulk ? records.map(record => record.dataset.id).join(',') : '';
+  form.elements.stamps.value = bulk ? records.map(record => record.dataset.stamp).join(',') : '';
   $('h2', form).textContent = bulk ? `${labelOf(type)}: ${things(fitting.length)}` : labelOf(type);
   $('[data-who]', form).textContent = bulk ? (skipped ? `${things(skipped)} will be skipped because of the current status.` : 'Applies to everything you selected.') : `${first.dataset.name}, ${first.dataset.about}`;
   $('.button.primary', form).textContent = labelOf(type);
@@ -242,6 +243,7 @@ document.addEventListener('keydown', event => { if (event.key === 'Escape' && !$
 // ---- Dialogs ----
 $$('[data-dialog]').forEach(button => button.addEventListener('click', () => {
   const dialog = document.getElementById(button.dataset.dialog);
+  $('.notice', dialog)?.remove(); // the reason an earlier form was refused
   $('form', dialog).reset(); // never carry a password over to another account
   if (button.dataset.id) { // account and name dialogs in Settings: the button says which one it is for
     $('[name=id]', dialog).value = button.dataset.id;
@@ -293,7 +295,10 @@ window.addEventListener('pageshow', event => { if (event.persisted) location.rel
 const idleDialog = $('#idle-dialog');
 const idleLimit = $('.side').dataset.idle * 1000;
 const WARN_BEFORE = 120000;
-let lastSeen = Date.now(); // when the server last heard from this page
+let signIn = $('.side').dataset.session; // changes with every sign-in
+let lastSeen; // when the server last heard from this sign-in, in any tab
+function seenNow() { lastSeen = Date.now(); localStorage.setItem('ims-seen', `${lastSeen} ${signIn}`); }
+seenNow();
 let idleShown = '';
 function showIdle(state, note = '') {
   const out = state === 'out';
@@ -305,11 +310,16 @@ function showIdle(state, note = '') {
   if (!idleDialog.open) idleDialog.showModal();
 }
 function checkIdle() {
-  const left = idleLimit - (Date.now() - lastSeen);
+  const [time, latest] = (localStorage.getItem('ims-seen') ?? '').split(' ');
+  if (latest === signIn) lastSeen = Math.max(lastSeen, Number(time));
+  // Someone signed in again in another tab, so the forms on this page need the new form code first.
+  const left = latest && latest !== signIn ? 0 : idleLimit - (Date.now() - lastSeen);
   const state = left <= 0 ? 'out' : left <= WARN_BEFORE ? 'soon' : '';
   if (state && state !== idleShown) showIdle(state);
+  if (!state && idleShown === 'soon') { idleShown = ''; idleDialog.close(); } // another tab is in use
 }
 setInterval(checkIdle, 10000);
+window.addEventListener('storage', event => { if (event.key === 'ims-seen') checkIdle(); }); // another tab was used
 document.addEventListener('visibilitychange', checkIdle); // the computer may have been asleep
 $('button', idleDialog).addEventListener('click', async () => {
   try {
@@ -317,9 +327,11 @@ $('button', idleDialog).addEventListener('click', async () => {
     if (reply.url.includes('login.php')) return showIdle('out', idleShown === 'out' ? 'You are not signed in yet. Use Sign in, then come back and continue.' : '');
     if (!reply.ok) throw new Error(reply.status);
     // A new sign-in has a new form code, so the forms on this page need it too.
-    const code = $('[name=csrf]', new DOMParser().parseFromString(await reply.text(), 'text/html')).value;
+    const page = new DOMParser().parseFromString(await reply.text(), 'text/html');
+    const code = $('[name=csrf]', page).value;
     $$('[name=csrf]').forEach(input => { input.value = code; });
-    lastSeen = Date.now();
+    signIn = $('.side', page).dataset.session;
+    seenNow();
     idleShown = '';
     idleDialog.close();
   } catch { showIdle(idleShown, 'The server could not be reached. Check your connection and try again.'); }
