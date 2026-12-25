@@ -71,7 +71,7 @@ scp "you@example.com:ims/backups/daily-*.sql" D:\ims-backups\
 1. Run the tests and make a new zip (step 1).
 2. Save a backup: `php backend/backup.php`, and copy it to your computer.
 3. Unpack the zip over `/home/you/ims`. `config.php`, `backups/` and `uploads/` are kept, because the zip has no such files.
-4. Run `php database/migrate.php`. It saves another backup first.
+4. Run `php database/migrate.php`. It saves its own backup first, named `before-update-` with the date and time.
 5. Sign in, open each list and save one change.
 
 Do this when nobody is working. Between steps 3 and 4 some pages can fail.
@@ -79,7 +79,7 @@ Do this when nobody is working. Between steps 3 and 4 some pages can fail.
 ## 6. Undo an update
 
 1. Unpack the zip of the version before over `/home/you/ims`. Check whether the app works now. Usually this is enough, because updates add to the database and do not take away.
-2. Only if it does not: create a new empty database, give both users the same rights on it, and put its name in `config.php`. Then run `php backend/backup.php --restore backups/` with the name of the backup from before the update.
+2. Only if it does not: create a new empty database, give both users the same rights on it, and put its name in `config.php`. Then run `php backend/backup.php --restore backups/` with the name of the backup from before the update. If the update was tried more than once, use the oldest `before-update-` file of that day.
 
 Everything entered after that backup is missing from the new database. Keep the old one until you have copied it over. Names removed since that backup come back, so remove them again.
 

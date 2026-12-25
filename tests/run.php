@@ -47,7 +47,7 @@ function command(string $folder, string $script): string { exec(escapeshellarg(P
 useDatabase($copy, 'ims_test');
 $setup = command($copy, 'database/migrate.php');
 $address = '127.0.0.1:'.freePort();
-$server = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-d', "session.save_path=$copy/sessions", '-S', $address, '-t', "$copy/public"], [1 => $quiet, 2 => $quiet], $pipes);
+$server = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-d', 'memory_limit=128M', '-d', "session.save_path=$copy/sessions", '-S', $address, '-t', "$copy/public"], [1 => $quiet, 2 => $quiet], $pipes);
 register_shutdown_function(function () use ($server, $mysql, $copy) {
     proc_terminate($server);
     proc_close($server);
@@ -417,6 +417,32 @@ $reply = $boss->send($accounts, $demote + $boss->hidden($accounts, 'role'));
 check('a super administrator is not demoted without confirming', str_contains($reply, 'Tick the box') && value("SELECT role FROM accounts WHERE id=$id") === 'superadmin');
 $boss->send($accounts, $demote + ['demote' => '1'] + $boss->hidden($accounts, 'role'));
 check('and is demoted after confirming', value("SELECT role FROM accounts WHERE id=$id") === 'support');
+// Handing over to a second super administrator.
+$roleNow = fn() => value("SELECT role FROM accounts WHERE id=$id");
+$promote = fn(string $current, Browser $by) => $by->send($accounts, ['action' => 'role', 'id' => $id, 'role' => 'superadmin', 'current' => $current] + $boss->hidden($accounts, 'role'));
+check('support cannot become super administrator at once', str_contains($promote($password, $boss), 'Only an active admin') && $roleNow() === 'support');
+$db->exec("UPDATE accounts SET role='admin',is_active=0 WHERE id=$id");
+check('nor can an account that is turned off', str_contains($promote($password, $boss), 'Only an active admin') && $roleNow() === 'admin');
+$db->exec("UPDATE accounts SET is_active=1 WHERE id=$id");
+check('making a super administrator needs your own password', str_contains($promote('wrong password here', $boss), 'current password is not correct') && str_contains($promote('', $boss), 'current password is not correct') && $roleNow() === 'admin' && value("SELECT COUNT(*) FROM login_failures WHERE username='boss'") === 2);
+$db->exec("DELETE FROM login_failures WHERE username='boss'");
+$promote($password, $boss);
+check('an admin can be made super administrator, and it is logged', $roleNow() === 'superadmin' && value("SELECT COUNT(*) FROM audit_log WHERE action='Role changed' AND detail LIKE '%role: Super administrator'") === 1);
+$boss->send($accounts, ['action' => 'create', 'name' => 'Direct', 'username' => 'direct', 'password' => $password, 'role' => 'superadmin'] + $boss->hidden($accounts, 'create'));
+check('a new account cannot start as super administrator', value("SELECT COUNT(*) FROM accounts WHERE username='direct'") === 0);
+// Two super administrators demote each other at the same moment: this one waits, and loses the role while waiting.
+$form = http_build_query(['action' => 'role', 'id' => $id, 'role' => 'support', 'demote' => '1'] + $boss->hidden($accounts, 'role'));
+$cookies = implode('; ', array_map(fn($k, $v) => "$k=$v", array_keys($c = (fn() => $this->cookies)->call($boss)), $c));
+$db->query("SELECT GET_LOCK('ims_test.write',5)")->fetchColumn();
+$waiting = stream_socket_client("tcp://$address");
+fwrite($waiting, "POST /$accounts HTTP/1.0\r\nHost: $address\r\nCookie: $cookies\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: ".strlen($form)."\r\n\r\n$form");
+for ($i = 0; $i < 50 && !value("SELECT COUNT(*) FROM information_schema.processlist WHERE state='User lock'"); $i++) usleep(100000);
+$db->exec("UPDATE accounts SET role='admin' WHERE username='boss'");
+$db->query("SELECT RELEASE_LOCK('ims_test.write')")->fetchColumn();
+$reply = stream_get_contents($waiting);
+check('two super administrators cannot demote each other at once', $i < 50 && str_contains($reply, 'no longer a super administrator') && $roleNow() === 'superadmin');
+$db->exec("UPDATE accounts SET role='superadmin' WHERE username='boss'");
+$db->exec("UPDATE accounts SET role='support' WHERE id=$id");
 
 echo 'Changing your own password'.PHP_EOL;
 $mine = 'settings.php?tab=account';
@@ -845,6 +871,10 @@ act($manager, 'assets', $stays, 'Transfer', ['site' => 'East', 'room' => '10']);
 $old['once'] = bin2hex(random_bytes(16));
 check('and saves nothing if all of them left', str_contains($helper->send($room, $old), 'no longer in this room, so nothing was saved') && $audits($stays) === 1);
 $plain = add($helper, 'assets', ['asset_id' => 'R3', 'name' => 'Lamp', 'status' => 'In storage']);
+$zero = add($boss, 'assets', ['asset_id' => 'ZERO', 'name' => 'In room zero', 'status' => 'In storage', 'site' => 'Zero site', 'room' => '0']);
+$zeroRoom = 'index.php?tab=locations&site=Zero+site&room=0';
+$boss->send($zeroRoom, $boss->hidden($zeroRoom, 'bulk'));
+check('a room called 0 can be opened and audited', str_contains($boss->send($zeroRoom), 'In room zero') && value("SELECT COUNT(*) FROM events WHERE asset_id=$zero AND event_type='Audit'") === 1);
 $nowhere = 'index.php?tab=locations&site=__unassigned__&room=__unassigned__';
 $helper->send($nowhere, $helper->hidden($nowhere, 'bulk'));
 check('assets with no site or room can be audited too', $audits($plain) === 1);
@@ -933,6 +963,22 @@ check('but not delete or change a table', $blocked('DROP TABLE events') && $bloc
 $saved = trim(substr(command($copy, 'backend/backup.php'), 6));
 $live('ims_live2');
 check('its backup is complete and can be restored', str_contains(command($copy, "backend/backup.php --restore $copy/backups/$saved"), 'Restored') && $triggers('ims_live2') === 4 && value('SELECT COUNT(*) FROM ims_live2.events') === value('SELECT COUNT(*) FROM ims_live.events'));
+// An update that stops halfway, and is tried again.
+file_put_contents("$copy/database/migrations/005_broken.sql", "CREATE TABLE half_done(id INT);\nSELECT broken FROM nowhere;\n");
+command($copy, 'database/migrate.php');
+command($copy, 'database/migrate.php');
+$before = glob("$copy/backups/before-update-*.sql");
+$inside = array_map(fn($file) => str_contains(file_get_contents($file), 'half_done'), $before);
+check('trying a failed update again keeps the backup from before it', $inside === [false, true]);
+unlink("$copy/database/migrations/005_broken.sql");
+$db->exec('DROP TABLE ims_live2.half_done');
+touch("$copy/backups/before-update-2020-01-01-000000-000.sql");
+command($copy, 'backend/backup.php');
+check('copies from before an update are deleted after 14 days', glob("$copy/backups/before-update-*.sql") === $before);
+$db->exec("INSERT INTO ims_live2.events(asset_id,event_type,detail,actor_name,asset_status) SELECT (SELECT MIN(id) FROM ims_live2.assets),'Transfer',CONCAT('Moved to shelf ',seq),'Live Boss (liveboss)','In storage' FROM seq_1_to_200000");
+$report = $daily->send('backend/report.php?start='.gmdate('Y-m-d', time() - 86400).'&end='.gmdate('Y-m-d', time() + 86400));
+check('200,000 history entries can be exported', $daily->status === 200 && substr_count($report, 'Moved to shelf') === 200000 && !str_contains($report, 'Something went wrong'));
+unset($report);
 $live('ims_nothing');
 $down = new Browser;
 $down->send($login);

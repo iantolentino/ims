@@ -163,8 +163,10 @@ const EVENT_SQL = "SELECT e.id,e.event_type AS type,e.detail,e.actor_name AS act
     COALESCE(a.deleted_at,s.deleted_at,l.deleted_at) AS deleted_at
     FROM events e LEFT JOIN assets a ON a.id=e.asset_id LEFT JOIN supply_stocks s ON s.id=e.supply_stock_id LEFT JOIN supply_items i ON i.id=s.supply_item_id
     LEFT JOIN licenses l ON l.id=e.license_id LEFT JOIN suppliers p ON p.id=l.provider_id";
-function loadEvents(PDO $db, string $rest, array $values = []): array {
+function findEvents(PDO $db, string $rest, array $values = []): PDOStatement {
     $q = $db->prepare(EVENT_SQL . ' ' . $rest);
+    $q->setFetchMode(PDO::FETCH_ASSOC);
     $q->execute($values);
-    return $q->fetchAll(PDO::FETCH_ASSOC);
+    return $q;
 }
+function loadEvents(PDO $db, string $rest, array $values = []): array { return findEvents($db, $rest, $values)->fetchAll(); }

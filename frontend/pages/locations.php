@@ -5,7 +5,8 @@ $room = $text('room');
 $blank = fn(string $name, string $label): string => $name === '' || $name === NOT_SET ? $label : $name;
 $link = fn(string $site, string $room = ''): string => 'index.php?' . esc(http_build_query(array_filter(['tab' => 'locations', 'site' => $site, 'room' => $room], fn($v) => $v !== '')));
 $places = [];
-foreach ($records['assets'] as $r) $places[$r['data']['site'] ?: NOT_SET]['rooms'][$r['data']['room'] ?: NOT_SET][] = $r;
+$key = fn(string $name): string => $name === '' ? NOT_SET : $name; // a room can be called 0
+foreach ($records['assets'] as $r) $places[$key($r['data']['site'])]['rooms'][$key($r['data']['room'])][] = $r;
 foreach ($records['supplies'] as $r) $places[$r['data']['location']]['supplies'][] = $r;
 uksort($places, fn($a, $b) => [$a === NOT_SET, 0] <=> [$b === NOT_SET, 0] ?: strnatcasecmp($a, $b));
 if ($site !== '') $places = array_intersect_key($places, [$site => true]);

@@ -14,17 +14,21 @@ $db = db();
 $error = $_SESSION['flash_error'] ?? ''; unset($_SESSION['flash_error']);
 $message = '';
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'account') try {
-    checkCsrf();
-    [$current, $pass, $repeat] = array_map(fn($key) => is_string($_POST[$key] ?? null) ? $_POST[$key] : '', ['current', 'password', 'repeat']);
+// Wrong tries count as failed sign-ins, so a password cannot be guessed here either.
+function checkOwnPassword(PDO $db, array $user, string $current): void {
     $ip = $_SERVER['REMOTE_ADDR'] ?? '';
     if (loginBlocked($db, $user['username'], $ip)) throw new Exception('Too many failed attempts. Try again in 15 minutes.');
     $q = $db->prepare('SELECT password_hash FROM accounts WHERE id=?');
     $q->execute([$user['id']]);
-    if (!password_verify($current, $q->fetchColumn())) {
-        $db->prepare('INSERT INTO login_failures(username,ip_address) VALUES(?,?)')->execute([$user['username'], $ip]);
-        throw new Exception('Your current password is not correct.');
-    }
+    if (password_verify($current, $q->fetchColumn())) return;
+    $db->prepare('INSERT INTO login_failures(username,ip_address) VALUES(?,?)')->execute([$user['username'], $ip]);
+    throw new Exception('Your current password is not correct.');
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'account') try {
+    checkCsrf();
+    [$current, $pass, $repeat] = array_map(fn($key) => is_string($_POST[$key] ?? null) ? $_POST[$key] : '', ['current', 'password', 'repeat']);
+    checkOwnPassword($db, $user, $current);
     if ($pass !== $repeat) throw new Exception('The new passwords do not match.');
     if ($pass === $current) throw new Exception('Choose a password different from your current one.');
     checkPassword($pass, $user['username']);
@@ -87,30 +91,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'accounts') try {
     $pass = $_POST['password'] ?? '';
     $role = $_POST['role'] ?? '';
     if (!in_array($action, ['create', 'activate', 'reset', 'role', 'deactivate', 'reject', 'name', 'remove'], true)) throw new Exception('Invalid action.');
-    if (in_array($action, ['create', 'role'], true) && !in_array($role, ['support', 'admin'], true)) throw new Exception('Choose Admin or Support.');
+    $promote = $action === 'role' && $role === 'superadmin';
+    if (in_array($action, ['create', 'role'], true) && !$promote && !in_array($role, ['support', 'admin'], true)) throw new Exception('Choose Admin or Support.');
     if ($action === 'create') {
         $name = trim($_POST['name'] ?? '');
         $username = trim($_POST['username'] ?? '');
         checkNames($name, $username);
     } else {
-        $q = $db->prepare('SELECT username,role FROM accounts WHERE id=? AND removed_at IS NULL');
+        $q = $db->prepare('SELECT username,role,is_active FROM accounts WHERE id=? AND removed_at IS NULL');
         $q->execute([$id]);
-        [$username, $oldRole] = $q->fetch(PDO::FETCH_NUM) ?: throw new Exception('Account not found.');
+        [$username, $oldRole, $isActive] = $q->fetch(PDO::FETCH_NUM) ?: throw new Exception('Account not found.');
         if ($action === 'name') {
             [$name, $was] = [typedText($_POST, 'name'), typedText($_POST, 'was')];
             if ($name === '') throw new Exception('Enter a name.');
             checkNames($name, $username);
         }
         if ($action === 'role' && $oldRole === 'superadmin' && ($_POST['demote'] ?? '') !== '1') throw new Exception('Tick the box to confirm removing super administrator access.');
+        if ($promote && ($oldRole !== 'admin' || !$isActive)) throw new Exception('Only an active admin can become a super administrator.');
     }
     if ($id === (int)$user['id'] && $action === 'role') throw new Exception('You cannot change your own role.');
     if ($id === (int)$user['id'] && $action === 'reset') throw new Exception('Change your own password under My account.');
-    if ($id === (int)$user['id'] && $action === 'deactivate') throw new Exception('You cannot deactivate your own account.'); // so one super administrator always remains
+    if ($id === (int)$user['id'] && $action === 'deactivate') throw new Exception('You cannot deactivate your own account.');
+    if ($promote) checkOwnPassword($db, $user, is_string($_POST['current'] ?? null) ? $_POST['current'] : '');
     if ($action === 'create' || $action === 'reset') {
         checkPassword($pass, $username);
         $hash = password_hash($pass, PASSWORD_DEFAULT);
     }
-    $message = saveTogether($db, function () use ($db, $action, $id, $role, $username, &$name, &$was, &$hash) {
+    $message = saveTogether($db, function () use ($db, $user, $action, $id, $role, $username, &$name, &$was, &$hash) {
+        // Nobody can change their own role, so with this check one super administrator always remains, even when two act at once.
+        $q = $db->prepare("SELECT 1 FROM accounts WHERE id=? AND role='superadmin' AND is_active=1");
+        $q->execute([$user['id']]);
+        if (!$q->fetchColumn()) throw new Exception('You are no longer a super administrator, so nothing was saved.');
         $label = "Username: $username";
         switch ($action) {
             case 'create':
@@ -433,8 +444,9 @@ function rowData(string $created, int $id, string ...$text): string {
       <h2 id="role-title">Change role</h2><p class="muted" data-who></p>
       <form method="post" class="dialog-form">
         <input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="role"><input type="hidden" name="id" value="">
-        <label class="field">New role<select name="role" required><option value="" disabled selected>Choose a role</option><?= $roleOptions ?></select></label>
-        <label class="check" data-demote hidden><input type="checkbox" name="demote" value="1">Remove super administrator access. This cannot be undone in the app.</label>
+        <label class="field">New role<select name="role" required><option value="" disabled selected>Choose a role</option><?= $roleOptions ?><option value="superadmin">Super administrator: everything</option></select></label>
+        <label class="field" data-promote hidden>Your own password<input type="password" name="current" autocomplete="current-password"><small class="muted">They will have full access: accounts, the security log and people who left.</small></label>
+        <label class="check" data-demote hidden><input type="checkbox" name="demote" value="1">Remove super administrator access.</label>
         <div class="dialog-actions"><button type="button" class="button secondary" data-close>Cancel</button><button class="button primary">Save role</button></div>
       </form>
     </dialog>

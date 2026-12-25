@@ -254,11 +254,20 @@ $$('[data-dialog]').forEach(button => button.addEventListener('click', () => {
     if (demote) {
       demote.hidden = role !== 'superadmin';
       $('input', demote).required = !demote.hidden;
-      if (demote.hidden) $('[name=role]', dialog).value = role;
+      const choice = $('[name=role]', dialog);
+      if (demote.hidden) choice.value = role;
+      const top = $('[value=superadmin]', choice);
+      top.hidden = top.disabled = role !== 'admin'; // only an admin can go one step up
+      choice.dispatchEvent(new Event('change'));
     }
   }
   dialog.showModal();
 }));
+$('#role-dialog [name=role]')?.addEventListener('change', event => { // full access needs your own password
+  const promote = $('[data-promote]');
+  promote.hidden = event.target.value !== 'superadmin';
+  $('input', promote).required = !promote.hidden;
+});
 $$('[data-close]').forEach(button => button.addEventListener('click', () => button.closest('dialog').close()));
 $$('form[data-range]').forEach(form => {
   const { start, end } = form.elements;

@@ -3,11 +3,12 @@
 //   php backend/backup.php
 //   php backend/backup.php --restore backups/daily-2026-01-31.sql   (into an empty database)
 require_once __DIR__ . '/../database/connection.php';
-const BACKUPS_KEPT = 14;
+const BACKUPS_KEPT = 14; // daily copies, and days for a copy made before an update
 
-function backupDatabase(bool $force = false): ?string {
+// $name is for a copy that must not be replaced later the same day.
+function backupDatabase(bool $force = false, string $name = ''): ?string {
     $dir = __DIR__ . '/../backups';
-    $file = $dir . '/daily-' . gmdate('Y-m-d') . '.sql';
+    $file = $dir . '/' . ($name ?: 'daily-' . gmdate('Y-m-d')) . '.sql';
     if (is_file($file) && !$force) return null;
     if (!is_dir($dir)) mkdir($dir);
     $temp = $file . '.' . bin2hex(random_bytes(4)) . '.tmp';
@@ -20,6 +21,8 @@ function backupDatabase(bool $force = false): ?string {
     $daily = glob($dir . '/daily-*.sql'); // only these are cleaned up; other copies are left alone
     sort($daily);
     foreach (array_slice($daily, 0, -BACKUPS_KEPT) as $old) unlink($old);
+    // Copies made before an update hold names too, so they are not kept for good.
+    foreach (glob($dir . '/before-update-*.sql') as $old) if (substr(basename($old), 14, 10) < gmdate('Y-m-d', time() - BACKUPS_KEPT * 86400)) unlink($old);
     db()->exec('DELETE FROM audit_log WHERE created_at < UTC_TIMESTAMP() - INTERVAL 1 YEAR'); // newer entries are protected
     return $file;
 }

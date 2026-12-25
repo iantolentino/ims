@@ -41,7 +41,7 @@ $signedIn = currentUser() !== null;
       <li><strong>Security log</strong> entries are deleted after one year.</li>
       <li><strong>Failed sign-ins</strong> stop counting after 15 minutes, and are deleted at the next sign-in attempt.</li>
       <li><strong>Error log:</strong> kept on the server until someone deletes it by hand.</li>
-      <li><strong>Daily backups:</strong> the newest 14 are kept, so a removed name can stay in them until newer ones replace them.</li>
+      <li><strong>Daily backups:</strong> the newest 14 are kept, so a removed name can stay in them until newer ones replace them. A copy made before an update is deleted by the first backup after 14 days.</li>
     </ul>
     <h2>Cookies</h2>
     <p>One cookie keeps you signed in. Your browser also remembers your theme, list filters and when you were last active. There is no advertising or tracking.</p>

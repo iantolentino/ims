@@ -15,7 +15,7 @@ A PHP and MySQL/MariaDB application for tracking company assets, supplies, and l
 - **Several records at once:** tick the boxes to assign, return, transfer, audit, receive, issue, count, renew, export or delete. Changes are limited to 200 records at a time, except audits, and if one is refused none are saved. Records the activity does not fit, such as returning an asset that is already in storage, are skipped and counted.
 - **Search or scan:** type or scan a tag at the top of any page to open that record. Tags are shown as Code 39 barcodes. 
 - **Accounts:** local sign-in, registration requests, administrator account creation, activation and name changes, password-reset requests, and three roles:
-  - **Super administrator:** everything, including accounts, the company logo, activity history, reports and the security log. These are all under Settings.
+  - **Super administrator:** everything, including accounts, the company logo, activity history, reports and the security log. These are all under Settings. To hand over, change an admin's role to super administrator; this asks for your own password. There is always at least one.
   - **Admin (managers):** view, add, edit, export, delete and restore records, and manage the shared lists.
   - **Support:** view, add, edit and export records.
 
@@ -120,7 +120,7 @@ backups/           Daily database copies (not in Git)
 uploads/           The company logo, if you changed it (not in Git, and not in the backups)
 ```
 
-The app saves the whole database to `backups/` on the first signed-in page of each day and keeps the newest 14. Run `php backend/backup.php` to save one now. To restore, create an empty database, name it in `config.php`, and run `php backend/backup.php --restore backups/daily-2026-01-31.sql`. If a backup cannot be saved, super administrators see a warning on every page. Copy backups to another device too: these are on the same disk. Security log entries are kept for one year.
+The app saves the whole database to `backups/` on the first signed-in page of each day and keeps the newest 14. An update saves its own copy first, `before-update-…`, which is kept for 14 days. Run `php backend/backup.php` to save one now. To restore, create an empty database, name it in `config.php`, and run `php backend/backup.php --restore backups/daily-2026-01-31.sql`. If a backup cannot be saved, super administrators see a warning on every page. Copy backups to another device too: these are on the same disk. Security log entries are kept for one year.
 
 ## Current limitations and deployment
 

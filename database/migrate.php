@@ -8,7 +8,7 @@ $db = db();
 $done = $db->query("SHOW TABLES LIKE 'schema_migrations'")->fetchColumn() ? $db->query('SELECT version FROM schema_migrations')->fetchAll(PDO::FETCH_COLUMN) : [];
 $files = array_filter(glob(__DIR__ . '/migrations/*.sql'), fn($file) => !in_array(basename($file, '.sql'), $done, true));
 if (!$files) { echo 'The database is up to date.' . PHP_EOL; exit; }
-if ($done) echo 'Saved a backup first: ' . basename(backupDatabase(true)) . PHP_EOL; // MySQL cannot undo a half-finished change
+if ($done) echo 'Saved a backup first: ' . basename(backupDatabase(true, 'before-update-' . (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d-His-v'))) . PHP_EOL; // MySQL cannot undo a half-finished change
 $skipped = false;
 foreach ($files as $file) {
     try {
