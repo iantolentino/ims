@@ -19,7 +19,7 @@ function actorName(?array $who=null):string{$who=$who??($GLOBALS['user']??null);
 function audit(string $action,string $detail='',?array $who=null):void{$who=$who??($GLOBALS['user']??null);db()->prepare('INSERT INTO audit_log(account_id,actor_name,action,detail,ip_address) VALUES(?,?,?,?,?)')->execute([$who['id']??null,actorName($who),$action,$detail,$_SERVER['REMOTE_ADDR']??'']);}
 const ROLES=['superadmin'=>'Super administrator','admin'=>'Admin','support'=>'Support'];
 // The one place that says what each role may do. Everyone signed in can view, add, edit and export records.
-const PERMISSIONS=['delete_records'=>['superadmin','admin'],'manage_lists'=>['superadmin','admin'],'manage_accounts'=>['superadmin'],'view_logs'=>['superadmin'],'change_logo'=>['superadmin']];
+const PERMISSIONS=['delete_records'=>['superadmin','admin'],'manage_lists'=>['superadmin','admin'],'manage_accounts'=>['superadmin'],'view_logs'=>['superadmin'],'change_logo'=>['superadmin'],'remove_people'=>['superadmin']];
 function can(array $user,string $permission):bool{return in_array($user['role'],PERMISSIONS[$permission]??[],true);}
 const MIN_PASSWORD=15;
 // What is left of a password without the parts that are guessed first: repeats, common words and runs such as 1234 or qwerty.

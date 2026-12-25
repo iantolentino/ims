@@ -13,8 +13,9 @@ const LIST_USES = [
 
 function listRows(PDO $db, string $list): array {
     $uses = implode('+', array_map(fn($use) => "(SELECT COUNT(*) FROM {$use[0]} WHERE {$use[1]}=l.id" . ($use[0] === 'supply_items' ? '' : ' AND deleted_at IS NULL') . ')', LIST_USES[$list]));
-    $code = $list === 'employees' ? 'employee_code' : 'NULL';
-    return $db->query('SELECT id,' . nameColumn($list) . " AS name,$code AS code," . labelSql($list) . " AS label,is_active,$uses AS uses FROM $list l ORDER BY " . nameColumn($list) . ',id')->fetchAll(PDO::FETCH_ASSOC);
+    [$code, $left, $where] = $list === 'employees' ? ['employee_code', 'left_on', 'WHERE removed_at IS NULL'] : ['NULL', 'NULL', ''];
+    $shown = shownSql($list);
+    return $db->query('SELECT id,' . nameColumn($list) . " AS name,$code AS code," . labelSql($list) . " AS label,$shown AS is_active,$left AS left_on,$uses AS uses FROM $list l $where ORDER BY " . nameColumn($list) . ',id')->fetchAll(PDO::FETCH_ASSOC);
 }
 function listEntry(PDO $db, string $list, int $id): array {
     foreach (listRows($db, $list) as $row) if ($row['id'] === $id) return $row;
@@ -59,6 +60,7 @@ function saveListName(PDO $db, string $list, int $id, string $name, string $code
 
 function showListName(PDO $db, string $list, int $id, bool $show): string {
     $row = listEntry($db, $list, $id);
+    if ($show && $row['left_on']) throw new Exception('Only a super administrator can show this name again, under People who left.');
     updateRow($db, $list, $id, ['is_active' => (int)$show]);
     audit($show ? 'List name shown' : 'List name hidden', mb_substr(LIST_TITLES[$list] . ': ' . $row['label'], 0, 500));
     return $show ? 'Name shown again.' : 'Name hidden. Records that use it keep it.';

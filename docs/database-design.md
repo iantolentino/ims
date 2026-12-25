@@ -4,6 +4,8 @@ Status: approved and used by the app.
 
 - `database/migrations/001_initial_schema.sql` creates the tables.
 - `database/migrations/002_protect_logs.sql` stops history and the security log being changed.
+- `database/migrations/003_people_who_left.sql` adds the last day and reason for people who left, and when a name was removed.
+- `database/migrations/004_protect_logs_except_names.sql` lets a name in history be replaced with "Removed person", and nothing else.
 
 Needs MariaDB 10.4+ or MySQL 8.0.16+. Tested on MariaDB 10.4.32 only.
 
@@ -54,8 +56,8 @@ The Eskima check reports no critical findings. Its remaining warnings are intend
 
 ## Before going live
 
-- Confirm the host's database version, and that it allows triggers. If it does not, skip 002 and the app must protect the logs itself.
-- The app's database user can currently also change and drop tables and triggers. On the live server, give it only SELECT, INSERT, UPDATE and DELETE, and use a second user for migrations and restores.
+- Confirm the host's database version, and that it allows triggers. If it does not, skip 002 and 004, and the app must protect the logs itself.
+- On the live server, the app's database user gets only SELECT, INSERT, UPDATE, DELETE and TRIGGER (so backups include the triggers). A second user, `update_username` in `config.php`, runs migrations and restores. See [deploy.md](deploy.md).
 - MySQL cannot undo a half-finished migration, so take a backup before each one.
 
 Every table and column, and the diagram, are in [database.md](database.md).

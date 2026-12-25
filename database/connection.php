@@ -6,7 +6,9 @@ function db(): PDO {
     $file = __DIR__ . '/../config.php';
     if (!is_file($file)) throw new RuntimeException('config.php is missing. Copy config.example.php and fill it in.');
     $config = require $file;
-    $connection = new PDO("mysql:host={$config['host']};port={$config['port']};dbname={$config['database']};charset=utf8mb4", $config['username'], $config['password'], [
+    // Setup and restores may use a second user, so the everyday one cannot change or delete tables.
+    $own = defined('CHANGES_TABLES') && ($config['update_username'] ?? '') !== '' ? 'update_' : '';
+    $connection = new PDO("mysql:host={$config['host']};port={$config['port']};dbname={$config['database']};charset=utf8mb4", $config[$own . 'username'], $config[$own . 'password'], [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_EMULATE_PREPARES => false,
     ]);

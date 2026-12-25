@@ -158,6 +158,7 @@ tr[data-row]{cursor:pointer}
 .stacked{max-width:420px}
 .stacked strong,.stacked span{display:block;font-weight:600}
 .stacked span{font-size:12px;line-height:16px;font-weight:400;color:var(--muted)}
+.stacked .warn{color:var(--warn)}
 .itemname{display:flex;align-items:center;gap:10px;color:var(--ink)}
 .itemname>span:last-child>*{display:block;overflow:hidden;text-overflow:ellipsis}
 .itemname strong,.line strong{font-weight:600}
@@ -285,6 +286,8 @@ dialog{width:min(440px,calc(100vw - 32px));max-height:calc(100vh - 48px);padding
 dialog::backdrop{background:#0f1a2a99}
 .dialog-form{display:grid;gap:14px}
 dialog>:not(:first-child).dialog-form{margin-top:14px}
+.notes{display:grid;gap:12px;max-height:45vh;overflow:auto;padding:4px}
+.notes .check span{min-width:0;overflow-wrap:anywhere}
 .dialog-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:4px}
 .toast{position:fixed;left:50%;bottom:16px;z-index:10;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 32px);padding:12px 16px;border-radius:var(--radius);background:#1b2430;color:#fff;box-shadow:0 8px 24px var(--shadow)}
 html[data-theme=dark] .toast{background:#e3eaee;color:#11181c}

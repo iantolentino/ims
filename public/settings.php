@@ -1,10 +1,10 @@
 <?php
 require __DIR__.'/../authentication/guard.php';
-require_once __DIR__.'/../backend/lists.php';
+require_once __DIR__.'/../backend/people.php';
 require_once __DIR__.'/../frontend/parts.php';
 require_once __DIR__.'/../backend/logo.php';
 $tabs = ['account' => 'My account'];
-$restricted = ['lists' => ['Lists', 'manage_lists'], 'accounts' => ['Accounts', 'manage_accounts'], 'deleted' => ['Deleted records', 'delete_records'], 'logo' => ['Logo', 'change_logo'], 'activity' => ['Activity', 'view_logs'], 'log' => ['Security log', 'view_logs']];
+$restricted = ['lists' => ['Lists', 'manage_lists'], 'accounts' => ['Accounts', 'manage_accounts'], 'people' => ['People who left', 'remove_people'], 'deleted' => ['Deleted records', 'delete_records'], 'logo' => ['Logo', 'change_logo'], 'activity' => ['Activity', 'view_logs'], 'log' => ['Security log', 'view_logs']];
 foreach ($restricted as $key => [$label, $permission]) if (can($user, $permission)) $tabs[$key] = $label;
 $tab = $_GET['tab'] ?? 'account';
 if (is_string($tab) && isset($restricted[$tab]) && !isset($tabs[$tab])) { http_response_code(403); exit('You do not have access to this page.'); }
@@ -66,20 +66,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'lists') try {
     $error = userMessage($e);
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'people') try {
+    checkCsrf();
+    $text = fn(string $key): string => typedText($_POST, $key);
+    $id = (int)$text('id');
+    $message = saveTogether($db, fn() => match ($text('action')) {
+        'left', 'change' => markLeft($db, $id, $text('reason'), $text('left_on'), $text('action') === 'change', $text('was')),
+        'back' => undoLeft($db, $id, $text('was')),
+        'remove' => removePerson($db, $id, $_POST),
+        default => throw new Exception('Invalid action.'),
+    });
+} catch (Throwable $e) {
+    $error = userMessage($e);
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'accounts') try {
     checkCsrf();
     $action = $_POST['action'] ?? '';
     $id = (int)($_POST['id'] ?? 0);
     $pass = $_POST['password'] ?? '';
     $role = $_POST['role'] ?? '';
-    if (!in_array($action, ['create', 'activate', 'reset', 'role', 'deactivate', 'reject', 'name'], true)) throw new Exception('Invalid action.');
+    if (!in_array($action, ['create', 'activate', 'reset', 'role', 'deactivate', 'reject', 'name', 'remove'], true)) throw new Exception('Invalid action.');
     if (in_array($action, ['create', 'role'], true) && !in_array($role, ['support', 'admin'], true)) throw new Exception('Choose Admin or Support.');
     if ($action === 'create') {
         $name = trim($_POST['name'] ?? '');
         $username = trim($_POST['username'] ?? '');
         checkNames($name, $username);
     } else {
-        $q = $db->prepare('SELECT username,role FROM accounts WHERE id=?');
+        $q = $db->prepare('SELECT username,role FROM accounts WHERE id=? AND removed_at IS NULL');
         $q->execute([$id]);
         [$username, $oldRole] = $q->fetch(PDO::FETCH_NUM) ?: throw new Exception('Account not found.');
         if ($action === 'name') {
@@ -121,6 +135,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'accounts') try {
                 $db->prepare('UPDATE accounts SET role=? WHERE id=?')->execute([$role, $id]);
                 audit('Role changed', "$label, role: " . ROLES[$role]);
                 return 'Role changed.';
+            case 'remove':
+                return removeAccount($db, $id, $_POST);
             case 'name':
                 $q = $db->prepare('SELECT display_name FROM accounts WHERE id=?');
                 $q->execute([$id]);
@@ -140,8 +156,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tab === 'accounts') try {
     $error = userMessage($e);
 }
 
-$accounts = $tab === 'accounts' ? $db->query('SELECT id,username,display_name,role,is_active AS active,reset_requested_at AS reset_requested,disabled_at FROM accounts ORDER BY id DESC')->fetchAll(PDO::FETCH_ASSOC) : [];
+// Removing a name can stop to show notes that may mean this person.
+$review = is_array($message) ? $message : null;
+if ($review) $message = '';
+$accounts = $tab === 'accounts' ? $db->query('SELECT id,username,display_name,role,is_active AS active,reset_requested_at AS reset_requested,disabled_at FROM accounts WHERE removed_at IS NULL ORDER BY id DESC')->fetchAll(PDO::FETCH_ASSOC) : [];
 $names = $tab === 'lists' ? listRows($db, $list) : [];
+$people = $tab === 'people' ? peopleWhoLeft($db) : [];
 $deleted = $tab === 'deleted' ? deletedRecords($db) : [];
 const LOG_BATCH = 500; // sent to the browser at once, which then shows as many as fit
 $entries = [];
@@ -247,14 +267,18 @@ function rowData(string $created, int $id, string ...$text): string {
           <div><button class="button primary">Change password</button></div>
         </form>
       </section>
+      <section>
+        <div><h2>Privacy</h2><p class="muted">What this system keeps about people, and for how long.</p></div>
+        <div><a class="textlink" href="privacy.php">Read the privacy notice</a></div>
+      </section>
     </div>
 
   <?php else: ?>
     <section class="panel" id="records">
       <div class="panelhead">
         <div>
-          <h2><?= esc($tabs[$tab]) ?> <span class="count"><?= $tab === 'log' ? $logTotal : count(['accounts' => $accounts, 'lists' => $names, 'deleted' => $deleted][$tab]) ?></span></h2>
-          <p class="muted"><?= ['accounts' => 'People who can sign in, and what they can do.', 'lists' => 'Names suggested in forms. Renaming one updates every record that uses it.', 'deleted' => 'Deleted records are kept here and can be restored.', 'log' => 'Sign-ins, exports, and changes to accounts and lists. Record changes are under Activity.'][$tab] ?></p>
+          <h2><?= esc($tabs[$tab]) ?> <span class="count"><?= $tab === 'log' ? $logTotal : count(['accounts' => $accounts, 'lists' => $names, 'people' => $people, 'deleted' => $deleted][$tab]) ?></span></h2>
+          <p class="muted"><?= ['accounts' => 'People who can sign in, and what they can do.', 'lists' => 'Names suggested in forms. Renaming one updates every record that uses it.', 'people' => 'Get their assets back, then remove their name one year after they left. Only super administrators can see this page.', 'deleted' => 'Deleted records are kept here and can be restored.', 'log' => 'Sign-ins, exports, and changes to accounts and lists. Record changes are under Activity.'][$tab] ?></p>
         </div>
         <div class="tools">
           <?php if ($logPage > 1): ?><a class="button secondary" href="settings.php?tab=log&amp;q=<?= urlencode($logSearch) ?>&amp;p=<?= $logPage - 1 ?>">Newer entries</a><?php endif; ?>
@@ -263,6 +287,7 @@ function rowData(string $created, int $id, string ...$text): string {
           <?php else: ?><label class="search"><?= icon('search') ?><input id="search" type="search" placeholder="Search" aria-label="Search this list"></label><?php endif; ?>
           <?php if ($tab === 'lists'): ?><form><input type="hidden" name="tab" value="lists"><select name="list" id="list-choice" aria-label="Which list"><?php foreach (LIST_TITLES as $key => $title): ?><option value="<?= $key ?>"<?= $key === $list ? ' selected' : '' ?>><?= esc($title) ?></option><?php endforeach; ?></select><noscript><button class="button secondary">Show</button></noscript></form>
           <button type="button" class="button primary" data-dialog="add-name-dialog"><?= icon('add') ?>Add name</button><?php endif; ?>
+          <?php if ($tab === 'people'): ?><button type="button" class="button primary" data-dialog="left-dialog"><?= icon('add') ?>Mark as left</button><?php endif; ?>
           <?php if ($tab === 'accounts'): ?><button type="button" class="button primary" data-dialog="create-dialog"><?= icon('add') ?>Add account</button><?php endif; ?>
         </div>
       </div>
@@ -284,6 +309,7 @@ function rowData(string $created, int $id, string ...$text): string {
               <button type="button" class="icon-button" data-dialog="reset-dialog" data-id="<?= $id ?>" data-name="<?= $name ?>" data-tip="Reset password" aria-label="Reset password: <?= $name ?>"><?= icon('licenses') ?></button>
               <?php $next = $account['active'] ? ['deactivate', 'Deactivate', ' delete'] : ['activate', $account['disabled_at'] ? 'Reactivate' : 'Activate', '']; ?>
               <form method="post"<?= $account['active'] ? ' data-confirm="Deactivate ' . $name . '? They will be signed out." data-confirm-button="Deactivate"' : '' ?>><input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="<?= $next[0] ?>"><input type="hidden" name="id" value="<?= $id ?>"><button class="icon-button<?= $next[2] ?>" data-tip="<?= $next[1] ?>" aria-label="<?= $next[1] ?>: <?= $name ?>"><?= icon('power') ?></button></form>
+              <?php if ($status === 'Deactivated' && today() >= removableFrom(philippineTime($account['disabled_at'], 'Y-m-d'))): ?><button type="button" class="icon-button delete" data-dialog="remove-dialog" data-id="<?= $id ?>" data-name="<?= $name ?>" data-values="<?= esc(json_encode(['was' => $account['display_name']])) ?>" data-tip="Remove name" aria-label="Remove name: <?= $name ?>"><?= icon('person') ?></button><?php endif; ?>
               <?php if ($status === 'Pending'): ?><form method="post" data-confirm="Reject the request from <?= $name ?>? It will be removed." data-confirm-button="Reject"><input type="hidden" name="csrf" value="<?= esc(csrf()) ?>"><input type="hidden" name="action" value="reject"><input type="hidden" name="id" value="<?= $id ?>"><button class="icon-button delete" data-tip="Reject" aria-label="Reject: <?= $name ?>"><?= icon('delete') ?></button></form><?php endif; ?>
               <?php endif; ?>
             </div></td>
@@ -307,6 +333,8 @@ function rowData(string $created, int $id, string ...$text): string {
           </tr>
         <?php endforeach; ?>
         </tbody>
+      <?php elseif ($tab === 'people'): ?>
+        <?php require __DIR__.'/../frontend/pages/people.php'; ?>
       <?php elseif ($tab === 'deleted'): ?>
         <thead><tr><th>Item name / ID</th><th>List</th><th>Deleted</th><th>Actions</th></tr></thead>
         <tbody>
@@ -334,6 +362,7 @@ function rowData(string $created, int $id, string ...$text): string {
       <?php endif; ?>
       </table>
       <?php if ($tab === 'lists' && !$names): ?><div class="empty">No names yet. They are added as you type them in forms.</div><?php endif; ?>
+      <?php if ($tab === 'people' && !$people): ?><div class="empty">Nobody is marked as left.</div><?php endif; ?>
       <?php if ($tab === 'deleted' && !$deleted): ?><div class="empty">No deleted records.</div><?php endif; ?>
       <?php if ($tab === 'log' && !$entries): ?><div class="empty">Nothing in the log matches your search. <a class="textlink" href="settings.php?tab=log">Show all entries</a></div><?php endif; ?>
       <div id="no-results" class="empty" hidden>Nothing matches your search.</div></div>
@@ -363,6 +392,21 @@ function rowData(string $created, int $id, string ...$text): string {
       </form>
     </dialog>
   <?php endif; ?>
+  <?php if ($tab === 'people'): foreach (['left' => ['left-dialog', 'Mark as left', 'Mark as left'], 'change' => ['change-left-dialog', 'Edit leaving details', 'Save']] as $action => [$dialog, $title, $button]): ?>
+    <dialog id="<?= $dialog ?>" aria-labelledby="<?= $dialog ?>-title"<?= $refused === $action ? ' data-open' : '' ?>>
+      <h2 id="<?= $dialog ?>-title"><?= $title ?></h2><?php if ($action === 'change'): ?><p class="muted" data-who><?= $refused === 'change' ? 'For ' . esc(array_column($people, 'label', 'id')[(int)$typed('change', 'id')] ?? 'this person') : '' ?></p><?php endif; ?>
+      <?= $reason($action) ?>
+      <form method="post" class="dialog-form">
+        <?= csrfField() ?><input type="hidden" name="action" value="<?= $action ?>"><?php if ($action === 'change'): ?><input type="hidden" name="id" value="<?= esc($typed('change', 'id')) ?>"><input type="hidden" name="was" value="<?= esc($typed('change', 'was')) ?>">
+        <?php else: ?><label class="field">Employee<select name="id" required><option value="">Choose a person</option><?php foreach (peopleWhoStay($db) as $row): ?><option value="<?= $row['id'] ?>"<?= $typed('left', 'id') === (string)$row['id'] ? ' selected' : '' ?>><?= esc($row['label']) ?></option><?php endforeach; ?></select></label><?php endif; ?>
+        <label class="field">Reason<select name="reason" required><option value="">Choose a reason</option><?php foreach (LEFT_REASONS as $option): ?><option<?= $typed($action, 'reason') === $option ? ' selected' : '' ?>><?= $option ?></option><?php endforeach; ?></select><small class="muted">Only super administrators can see this.</small></label>
+        <label class="field">Last day<input type="date" name="left_on" max="<?= today() ?>" value="<?= esc($typed($action, 'left_on')) ?>" required></label>
+        <?php if ($action === 'left'): ?><p class="muted">If they sign in to this system, also deactivate their account under Accounts.</p><?php endif; ?>
+        <div class="dialog-actions"><button type="button" class="button secondary" data-close>Cancel</button><button class="button primary"><?= $button ?></button></div>
+      </form>
+    </dialog>
+  <?php endforeach; endif; ?>
+  <?php if (in_array($tab, ['people', 'accounts'], true)) require __DIR__.'/../frontend/pages/remove.php'; ?>
   <?php if ($tab === 'accounts'): $roleOptions = '<option value="support">Support: view, add and edit</option><option value="admin">Admin: also delete and restore</option>'; ?>
     <dialog id="create-dialog" aria-labelledby="create-title"<?= $refused === 'create' ? ' data-open' : '' ?>>
       <h2 id="create-title">Add account</h2>

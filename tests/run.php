@@ -683,6 +683,156 @@ check('they can correct their own, and it shows at once', str_contains($fixName(
 $fixName($manager, 'finefine', 'Nope');
 check('an admin cannot', $manager->status === 403 && $nameOf('finefine') === 'Fine Reyes');
 
+echo 'People who left'.PHP_EOL;
+require_once "$copy/backend/people.php";
+$stampOf = function (int $id) use ($db): string { foreach (peopleWhoLeft($db) as $row) if ($row['id'] === $id) return $row['stamp']; return ''; };
+$left = 'settings.php?tab=people';
+$person = fn(string $name, string $column) => value("SELECT $column FROM employees WHERE full_name=".$db->quote($name).' ORDER BY id DESC LIMIT 1');
+$leave = fn(Browser $b, array $form) => $b->send($left, $form + ['action' => 'left', 'reason' => 'AWOL', 'left_on' => $day('-10 days')] + $boss->hidden($accounts, 'create'));
+foreach ([$manager, $helper] as $b) { $b->send($left); check('only a super administrator can open the page', $b->status === 403); }
+$phone = add($helper, 'assets', ['asset_id' => 'W1', 'name' => 'Work phone', 'status' => 'In use', 'employee' => 'Nora Velasco', 'site' => 'Main', 'notes' => 'Ask Nora Velasco for the PIN. Not for Nora Velascote.']);
+$nora = (int)$person('Nora Velasco', 'id');
+$leave($manager, ['id' => $nora]);
+check('nor mark somebody as left', $manager->status === 403 && $person('Nora Velasco', 'left_on') === null);
+foreach (['a wrong reason' => ['reason' => 'Fired'], 'no reason' => ['reason' => ''], 'a day in the future' => ['left_on' => $day('+2 days')], 'a day that is not real' => ['left_on' => '2025-02-30']] as $what => $bad) check("$what is refused and the form stays open", (bool)preg_match('~id="left-dialog"[^>]*data-open~', $leave($boss, ['id' => $nora] + $bad)) && $person('Nora Velasco', 'left_on') === null);
+$reply = $leave($boss, ['id' => $nora]);
+check('a super administrator can, and sees what to get back', str_contains($reply, 'Work phone (W1)') && str_contains($reply, '<td>AWOL</td>') && $person('Nora Velasco', 'left_reason') === 'AWOL');
+check('marking them twice is refused', str_contains($leave($boss, ['id' => $nora]), 'already marked as left'));
+check('the name is no longer offered in forms', !str_contains($helper->send('index.php?page=assets&new=1'), '<option value="Nora Velasco">'));
+check('an admin cannot show it again', str_contains($lists('employees', $manager, ['action' => 'show', 'id' => $nora]), 'Only a super administrator') && $person('Nora Velasco', 'left_on') !== null);
+$seen = $manager->send('settings.php?tab=lists&list=employees').$manager->send("index.php?page=assets&view=$phone").$manager->send('backend/export.php?kind=assets').$boss->send('backend/report.php?start='.$day('-1 day').'&end='.$day('now')).$boss->send('settings.php?tab=log');
+check('the reason is not in lists, records, exports, reports or the log', !str_contains($seen, 'AWOL'));
+$reply = $boss->send($left, ['action' => 'change', 'id' => $nora, 'was' => $stampOf($nora), 'reason' => 'Resigned', 'left_on' => $day('-364 days')] + $boss->hidden($accounts, 'create'));
+check('the reason and day can be corrected', $person('Nora Velasco', 'left_reason') === 'Resigned');
+$remove = fn(int $id, array $more = []) => $boss->send($left, $more + ['action' => 'remove', 'id' => $id, 'was' => $stampOf($id)] + $boss->hidden($accounts, 'create'));
+check('a name cannot be removed before one year', str_contains($remove($nora), 'can be removed from') && $person('Nora Velasco', 'id') === $nora);
+$db->exec("UPDATE employees SET left_on='".$day('-1 year -1 day')."' WHERE id=$nora");
+check('nor while they still have an asset', str_contains($remove($nora), 'still has 1 asset') && $person('Nora Velasco', 'id') === $nora);
+$boss->send($left, ['action' => 'back', 'id' => $nora, 'was' => $stampOf($nora)] + $boss->hidden($accounts, 'create'));
+check('a mistake can be undone', $person('Nora Velasco', 'left_on') === null && $person('Nora Velasco', 'left_reason') === null && $person('Nora Velasco', 'is_active') === 1);
+check('and somebody who did not leave cannot be removed', str_contains($remove($nora), 'Only people who left') && $person('Nora Velasco', 'id') === $nora);
+
+// Two people with one name, a rename, and names in notes.
+$lists('employees', $manager, ['action' => 'rename', 'id' => $nora, 'name' => 'Nora Velasco', 'code' => 'N1']);
+$lists('employees', $manager, ['name' => 'Nora Velasco', 'code' => 'N2']);
+act($helper, 'assets', $phone, 'Return', ['detail' => 'Nora Velasco gave it back']);
+act($helper, 'assets', $phone, 'Assignment', ['employee' => 'Nora Velasco (N2)']);
+act($helper, 'assets', $phone, 'Return');
+act($helper, 'assets', $phone, 'Assignment', ['employee' => 'Nora Velasco (N1)']);
+$helper->send("index.php?page=assets&edit=$phone", ['asset_id' => 'W1', 'name' => 'Work phone', 'status' => 'In use', 'employee' => 'Nora Velasco (N2)', 'site' => 'North', 'notes' => 'Ask Nora Velasco for the PIN. Not for Nora Velascote.'] + $helper->hidden("index.php?page=assets&edit=$phone"));
+$history = fn(int $asset): string => implode("\n", $db->query("SELECT detail FROM events WHERE asset_id=$asset ORDER BY id")->fetchAll(PDO::FETCH_COLUMN));
+$leave($boss, ['id' => $nora, 'reason' => 'Terminated', 'left_on' => $day('-2 years')]);
+$others = $db->query("SELECT id,asset_id,event_type,employee_id,site_id,asset_status,account_id,actor_name,created_at FROM events ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+// The notes are shown first. Tick the one in history, and leave the one on the record.
+$ticks = function (string $page): array { preg_match_all('~name="notes\[\]" value="([^"]+)".*?</label>~s', $page, $m); return array_combine($m[1], array_map(fn($x) => html_entity_decode(strip_tags($x)), $m[0])); };
+$review = $remove($nora);
+$found = $ticks($review);
+check('notes with a shared name are shown before anything is removed', count($found) === 2 && str_contains(implode($found), 'gave it back') && $person('Nora Velasco', 'id') !== null && value("SELECT full_name FROM employees WHERE id=$nora") === 'Nora Velasco');
+check('names chosen from the list are not among them', !str_contains(implode($found), '(N2)'));
+preg_match('~name="after" value="([^"]+)"~', $review, $m);
+$reply = $remove($nora, ['after' => $m[1], 'notes' => [array_key_last($found)]]);
+$text = $history($phone);
+check('only the ticked note is changed', str_contains($text, 'Removed person gave it back') && str_contains(field('assets', $phone, 'notes'), 'Ask Nora Velasco'));
+check('the name is removed from the list', str_contains($reply, 'The name was removed') && value("SELECT CONCAT_WS('|',full_name,COALESCE(employee_code,'-'),COALESCE(left_reason,'-'),is_active) FROM employees WHERE id=$nora") === 'Removed person|-|-|0');
+check('and from the history of what they had', !str_contains($text, 'N1') && str_contains($text, '(empty) → Removed person') && str_contains($text, 'Employee: Removed person → Nora Velasco (N2); Site: Main → North'));
+check('the other person with that name is not touched', str_contains($text, 'Employee: (empty) → Nora Velasco (N2)') && str_contains($text, 'Employee: Nora Velasco (N2) → (empty)') && field('assets', $phone, 'employee') === 'Nora Velasco (N2)');
+check('nothing else in history changed', $others === $db->query("SELECT id,asset_id,event_type,employee_id,site_id,asset_status,account_id,actor_name,created_at FROM events ORDER BY id")->fetchAll(PDO::FETCH_ASSOC));
+check('they are gone from Lists and from this page', !preg_match('~<strong>Removed person</strong>~', $boss->send('settings.php?tab=lists&list=employees').$boss->send($left)));
+check('removing them again is refused', str_contains($remove($nora), 'not found'));
+$tablet = add($helper, 'assets', ['asset_id' => 'W2', 'name' => 'Tablet', 'status' => 'In use', 'employee' => 'Paolo Reyes Lim']);
+act($helper, 'assets', $tablet, 'Return', ['detail' => 'paolo reyes lim left it at the desk']);
+$suite = add($helper, 'licenses', ['name' => 'Suite', 'provider' => 'Type Co', 'assignments' => 'Paolo Reyes Lim, Nora']);
+$stale = $helper->hidden("index.php?page=licenses&edit=$suite");
+$paolo = (int)$person('Paolo Reyes Lim', 'id');
+$leave($boss, ['id' => $paolo, 'left_on' => $day('-1 year')]);
+$remove($paolo);
+check('exactly one year is enough, and notes and license seats are cleaned too', field('licenses', $suite, 'assignments') === 'Removed person, Nora' && str_contains($history($tablet), 'Removed person left it at the desk') && !preg_match('/paolo/i', $history($tablet)));
+check('an edit form opened before that cannot bring the name back', str_contains($helper->send("index.php?page=licenses&edit=$suite", ['name' => 'Suite', 'provider' => 'Type Co', 'assignments' => 'Paolo Reyes Lim'] + $stale), 'changed after you opened it') && field('licenses', $suite, 'assignments') === 'Removed person, Nora');
+$refusedByDatabase = function (string $sql) use ($db): bool { try { $db->exec($sql); return false; } catch (PDOException) { return true; } };
+check('history is still locked', $refusedByDatabase("UPDATE events SET detail='Removed person' LIMIT 1") && $refusedByDatabase('DELETE FROM events LIMIT 1'));
+$db->exec('SET @ims_remove_person=1');
+check('even for a removal, only a name can change', $refusedByDatabase("UPDATE events SET detail='x' LIMIT 1") && $refusedByDatabase("UPDATE events SET actor_name='x' LIMIT 1") && $refusedByDatabase('UPDATE events SET created_at=NOW() - INTERVAL 1 DAY LIMIT 1'));
+$db->exec('SET @ims_remove_person=NULL');
+
+// A name of one word, a nickname, a supply name, and an entry from the old version, which does not say who had it.
+$pad = add($helper, 'assets', ['asset_id' => 'W4', 'name' => 'Pad', 'status' => 'In use', 'employee' => 'Jolina', 'notes' => 'Jolina has the case']);
+act($helper, 'assets', $pad, 'Return', ['detail' => 'Joly gave it back']);
+$badge = add($helper, 'supplies', ['sku' => 'W5', 'name' => 'Badge for Jolina', 'location' => 'Main', 'quantity' => '1']);
+$oldForm = $helper->hidden("index.php?page=supplies&edit=$badge");
+$import = add($helper, 'assets', ['asset_id' => 'W6', 'name' => 'Old pad']);
+$db->exec("INSERT INTO events(asset_id,event_type,detail,actor_name) VALUES($import,'Assignment','Given (Employee: (empty) → Jolina; Status: In storage → In use)','Old')");
+$jolina = (int)$person('Jolina', 'id');
+$leave($boss, ['id' => $jolina, 'left_on' => $day('-2 years')]);
+$review = $remove($jolina, ['spellings' => 'Joly']);
+$found = $ticks($review);
+check('a name of one word, a nickname, a supply name and old entries are all found', count($found) === 4 && preg_match('/Joly gave.*/s', implode($found)) && str_contains(implode($found), 'Badge for Jolina') && str_contains(implode($found), 'Old pad'));
+preg_match('~name="after" value="([^"]+)"~', $review, $m);
+$remove($jolina, ['spellings' => 'Joly', 'after' => $m[1], 'notes' => array_keys($found)]);
+check('and replaced when ticked, so nothing is edited by hand', !preg_match('/jol/i', $history($pad).$history($import).field('assets', $pad, 'notes').field('supplies', $badge, 'name')) && value("SELECT full_name FROM employees WHERE id=$jolina") === 'Removed person');
+check('an old form cannot bring the supply name back', str_contains($helper->send("index.php?page=supplies&edit=$badge", ['sku' => 'W5', 'name' => 'Badge for Jolina', 'location' => 'Main'] + $oldForm), 'changed after you opened it') && field('supplies', $badge, 'name') === 'Badge for Removed person');
+
+// More notes than fit in one step.
+$many = add($helper, 'assets', ['asset_id' => 'W7', 'name' => 'Busy', 'status' => 'In use', 'employee' => 'Zed']);
+act($helper, 'assets', $many, 'Return');
+$db->exec("INSERT INTO events(asset_id,event_type,detail,actor_name) VALUES " . implode(',', array_map(fn($n) => "($many,'Record','Zed $n','x')", range(1, NOTES_SHOWN + 1))));
+$zed = (int)$person('Zed', 'id');
+$leave($boss, ['id' => $zed, 'left_on' => $day('-2 years')]);
+$steps = 0;
+for ($more = [], $review = $remove($zed); $steps < 5 && ($found = $ticks($review)); $steps++) { preg_match('~name="after" value="([^"]+)"~', $review, $m); $review = $remove($zed, ['after' => $m[1], 'notes' => array_keys($found)]); }
+check('a long list of notes is shown in steps, and all are changed', $steps === 2 && !preg_match('/\bZed\b/', $history($many)));
+
+// Pages that are out of date.
+$lists('employees', $manager, ['name' => 'Dana Uy']);
+$dana = (int)$person('Dana Uy', 'id');
+$leave($boss, ['id' => $dana, 'left_on' => $day('-2 years')]);
+$old = $stampOf($dana);
+$boss->send($left, ['action' => 'change', 'id' => $dana, 'was' => $old, 'reason' => 'Terminated', 'left_on' => $day('-3 years')] + $boss->hidden($accounts, 'create'));
+$boss->send($left, ['action' => 'change', 'id' => $dana, 'was' => $old, 'reason' => 'AWOL', 'left_on' => $day('-2 years')] + $boss->hidden($accounts, 'create'));
+check('an old page cannot overwrite newer leaving details', $person('Dana Uy', 'left_reason') === 'Terminated');
+$old = $stampOf($dana);
+$lists('employees', $manager, ['action' => 'rename', 'id' => $dana, 'name' => 'Dana Uy Go']);
+check('nor remove or undo after a rename', str_contains($remove($dana, ['was' => $old]), 'changed after you opened') && $person('Dana Uy Go', 'id') === $dana && str_contains($boss->send($left, ['action' => 'back', 'id' => $dana, 'was' => $old] + $boss->hidden($accounts, 'create')), 'changed after you opened') && $person('Dana Uy Go', 'left_on') !== null);
+check('the form says who can help with someone who left', str_contains($helper->send('index.php?page=assets&new=1', ['asset_id' => 'W8', 'name' => 'Z', 'employee' => 'Dana Uy Go', 'status' => 'In use'] + $helper->hidden('index.php?page=assets&new=1')), 'ask a super administrator'));
+$lists('employees', $manager, ['action' => 'hide', 'id' => $dana]);
+$boss->send($left, ['action' => 'back', 'id' => $dana, 'was' => $stampOf($dana)] + $boss->hidden($accounts, 'create'));
+check('undo keeps a name hidden if it was hidden', $person('Dana Uy Go', 'left_on') === null && $person('Dana Uy Go', 'is_active') === 0);
+
+// A misspelling that was merged goes too, with or without assets, and a different hidden person stays.
+$mon = add($helper, 'assets', ['asset_id' => 'W9', 'name' => 'Monitor', 'status' => 'In use', 'employee' => 'Ella Tann']);
+foreach (['Ella Tan', 'Elia Tan', 'Hidden Person'] as $name) $lists('employees', $manager, ['name' => $name]);
+[$ella, $tann, $elia, $hidden] = array_map(fn($name) => (int)$person($name, 'id'), ['Ella Tan', 'Ella Tann', 'Elia Tan', 'Hidden Person']);
+$lists('employees', $manager, ['action' => 'hide', 'id' => $hidden]);
+foreach ([$tann, $elia] as $from) $lists('employees', $manager, ['action' => 'merge', 'id' => $from, 'into' => $ella]);
+act($helper, 'assets', $mon, 'Return');
+$leave($boss, ['id' => $ella, 'left_on' => $day('-2 years')]);
+check('merged names are listed before removal', (bool)preg_match('~data-dialog="remove-dialog" data-id="'.$ella.'" data-name="Ella Tan[^"]*Elia Tan[^"]*"~', $boss->send($left)) && str_contains($boss->send($left), 'Ella Tann'));
+$remove($ella);
+check('and removed with the person', value("SELECT COUNT(*) FROM employees WHERE id IN ($ella,$tann,$elia) AND full_name='Removed person' AND removed_at IS NOT NULL") === 3 && !preg_match('/Tan/', $history($mon)) && $person('Hidden Person', 'id') === $hidden);
+
+$fineId = $idOfAccount('finefine');
+$fine = new Browser;
+$fine->login('finefine', 'my password is green tea');
+$cable = add($fine, 'assets', ['asset_id' => 'W3', 'name' => 'Cable', 'notes' => 'Checked by Fine Reyes']);
+act($fine, 'assets', $cable, 'Audit', ['detail' => 'Fine Reyes counted it']);
+$clear = fn(int $id, array $more = []) => $boss->send($accounts, $more + ['action' => 'remove', 'id' => $id, 'was' => $nameOf('finefine')] + $boss->hidden($accounts, 'create'));
+check('an active account cannot be removed', str_contains($clear($fineId), 'Deactivate the account first'));
+$boss->send($accounts, ['action' => 'deactivate', 'id' => $fineId] + $boss->hidden($accounts, 'create'));
+check('nor one deactivated today', str_contains($clear($fineId), 'can be removed from') && !str_contains($boss->send($accounts), 'Remove name: '));
+$db->exec("UPDATE accounts SET disabled_at=UTC_TIMESTAMP() - INTERVAL 367 DAY WHERE id=$fineId");
+check('the button appears after a year', str_contains($boss->send($accounts), 'Remove name: Fine Reyes'));
+check('an old page cannot remove a renamed account', str_contains($clear($fineId, ['was' => 'Fine']), 'changed after you opened') && $nameOf('finefine') === 'Fine Reyes');
+$clear($fineId);
+check('its name is removed from notes too', field('assets', $cable, 'notes') === 'Checked by Removed person' && str_contains($history($cable), 'Removed person counted it'));
+check('then the name is gone from the account and history', value("SELECT CONCAT(display_name,is_active) FROM accounts WHERE id=$fineId") === 'Removed person0' && value("SELECT COUNT(*) FROM events WHERE account_id=$fineId AND actor_name<>'Removed person'") === 0 && value("SELECT COUNT(*) FROM events WHERE account_id=$fineId") > 0 && !str_contains($boss->send($accounts), 'finefine'));
+check('and it cannot be activated again', str_contains($boss->send($accounts, ['action' => 'activate', 'id' => $fineId] + $boss->hidden($accounts, 'create')), 'Account not found'));
+
+$visitor = new Browser;
+$notice = $visitor->send('privacy.php');
+check('anyone can read the privacy notice', $visitor->status === 200 && str_contains($notice, 'Data Privacy Act') && str_contains($notice, 'Failed sign-ins') && str_contains($notice, 'Error log') && str_contains($notice, 'Ask the super administrator') && str_contains($visitor->send($login), 'privacy.php') && str_contains($helper->send('settings.php'), 'privacy.php'));
+file_put_contents("$copy/config.php", str_replace(');', "'privacy_contact' => 'Office <b>',);", $config = file_get_contents("$copy/config.php")));
+check('it shows the contact from config.php', str_contains($visitor->send('privacy.php'), 'Contact Office &lt;b&gt;.'));
+file_put_contents("$copy/config.php", $config);
+
 echo 'Optional findings from the second audit'.PHP_EOL;
 [$stays, $leaves] = array_map(fn($n) => add($helper, 'assets', ['asset_id' => "R$n", 'name' => 'Lamp', 'status' => 'In storage', 'site' => 'East', 'room' => '9', 'serial' => 'SAME-1']), [1, 2]);
 $room = 'index.php?tab=locations&site=East&room=9';
@@ -750,13 +900,49 @@ $createAdmin = function (string $typed) use ($copy): string {
 check('the first administrator needs a strong password', str_contains($createAdmin("New Boss\nnewboss\nshort\n"), 'at least 15'));
 check('the first administrator can be created from a terminal', str_contains($createAdmin("New Boss\nnewboss\n$password\n"), 'Super administrator created') && value("SELECT COUNT(*) FROM ims_new.accounts WHERE username='newboss' AND role='superadmin' AND is_active=1") === 1);
 check('but only the first', str_contains($createAdmin("Other\nother\n$password\n"), 'already has accounts'));
+// A host that does not allow triggers still gets every table.
+$db->exec("CREATE DATABASE ims_plain CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+$db->exec("CREATE USER 'plain'@'%' IDENTIFIED BY 'plain'");
+$db->exec("GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,INDEX,DROP,REFERENCES ON ims_plain.* TO 'plain'@'%'");
+file_put_contents("$copy/config.php", '<?php return '.var_export(['host' => '127.0.0.1', 'port' => $mysqlPort, 'database' => 'ims_plain', 'username' => 'plain', 'password' => 'plain'], true).';');
+$reply = command($copy, 'database/migrate.php');
+check('without triggers the later updates still run', str_contains($reply, '002_protect_logs.sql failed') && str_contains($reply, 'Done: 003'));
+$triggers = fn($name) => value("SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema='$name'");
+// The live server has an everyday user that cannot change tables, and a second one for setup and restores.
+foreach (['ims_live', 'ims_live2'] as $name) {
+    $db->exec("CREATE DATABASE $name CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+    foreach (['daily' => 'SELECT,INSERT,UPDATE,DELETE,TRIGGER', 'updater' => 'ALL'] as $who => $rights) $db->exec("GRANT $rights ON $name.* TO '$who'@'%' IDENTIFIED BY '$who'");
+}
+$live = fn(string $name) => file_put_contents("$copy/config.php", '<?php return '.var_export(['host' => '127.0.0.1', 'port' => $mysqlPort, 'database' => $name, 'username' => 'daily', 'password' => 'daily', 'update_username' => 'updater', 'update_password' => 'updater'], true).';');
+$live('ims_live');
+check('setup uses the second user', str_contains(command($copy, 'database/migrate.php'), 'Done: 004'));
+$createAdmin("Live Boss\nliveboss\n$password\n");
+$daily = new Browser;
+$daily->login('liveboss', $password);
+$item = add($daily, 'assets', ['asset_id' => 'L1', 'name' => 'Laptop', 'status' => 'In use', 'employee' => 'Ann Bee']);
+act($daily, 'assets', $item, 'Return', ['detail' => 'Ann Bee gave it back']);
+$db->exec("UPDATE ims_live.employees SET left_on='2020-01-01',left_reason='AWOL'");
+$db->exec('USE ims_live');
+$annStamp = peopleWhoLeft($db)[0]['stamp'];
+$db->exec('USE ims_test');
+$daily->send($left, ['action' => 'remove', 'id' => 1, 'was' => $annStamp] + $daily->hidden($accounts, 'create'));
+check('the everyday user can add, change and remove a name', value("SELECT GROUP_CONCAT(detail SEPARATOR ' ') FROM ims_live.events WHERE detail LIKE '%Removed person gave it back%'") !== null && value('SELECT full_name FROM ims_live.employees') === 'Removed person');
+$everyday = new PDO("mysql:host=127.0.0.1;port=$mysqlPort;dbname=ims_live", 'daily', 'daily', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+$blocked = function (string $sql) use ($everyday): bool { try { $everyday->exec($sql); return false; } catch (PDOException) { return true; } };
+check('but not delete or change a table', $blocked('DROP TABLE events') && $blocked('ALTER TABLE assets ADD x INT') && $blocked('TRUNCATE audit_log'));
+$saved = trim(substr(command($copy, 'backend/backup.php'), 6));
+$live('ims_live2');
+check('its backup is complete and can be restored', str_contains(command($copy, "backend/backup.php --restore $copy/backups/$saved"), 'Restored') && $triggers('ims_live2') === 4 && value('SELECT COUNT(*) FROM ims_live2.events') === value('SELECT COUNT(*) FROM ims_live.events'));
+$live('ims_nothing');
+$down = new Browser;
+$down->send($login);
+check('the sign-in page fails when the database is down, so an uptime check sees it', $down->status === 500);
 useDatabase($copy, 'ims_test');
 $tables = $db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
 $different = array_filter($tables, function ($table) use ($db) {
     [$was, $now] = array_map(fn($name) => $db->query("SELECT * FROM $name.$table ORDER BY 1")->fetchAll(PDO::FETCH_ASSOC), ['ims_test', 'ims_restored']);
     return $was !== $now;
 });
-$triggers = fn($name) => value("SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema='$name'");
 check('every restored row is identical '.implode(', ', $different), count($tables) === 14 && !$different);
 check('and the logs are still protected', $triggers('ims_restored') === 4 && $triggers('ims_test') === 4);
 

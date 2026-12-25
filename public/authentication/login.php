@@ -127,6 +127,7 @@ $typed=fn(string $key):string=>$error!=='' && is_string($_POST[$key]??null)?$_PO
     <?php if(!$setup):?>
       <div class="links"><?php if($mode==='login'):?><a href="?mode=forgot">Forgot password?</a><a href="?mode=register">Register</a><?php else:?><a href="login.php">Back to sign in</a><?php endif;?></div>
     <?php endif;?>
+    <p class="privacy"><a href="../privacy.php">Privacy notice</a></p>
   </section>
 </main>
 <script src="../frontend/auth.js"></script>

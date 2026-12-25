@@ -28,6 +28,14 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--blue);outline-offse
 .links{display:flex;justify-content:space-between;margin-top:20px}
 a{color:var(--blue);font-size:.86rem;font-weight:600;text-decoration:none}
 a:hover{text-decoration:underline}
+.privacy{margin-top:20px;padding-top:16px;border-top:1px solid var(--line);text-align:center}
+.document{display:block;max-width:760px}
+.document .card{line-height:1.6}
+.document h1{margin-bottom:12px;font-size:1.7rem}
+.document h2{margin:28px 0 8px;font-size:1.1rem}
+.document ul{padding-left:20px}
+.document li{margin-bottom:6px}
+.document a{font-size:inherit}
 .notice{padding:11px 14px;margin-bottom:18px;border-radius:9px;background:#e5f5ef;color:#1f6b55;font-size:.88rem}
 .notice.error{background:#fff0eb;color:#a3331f}
 
@@ -37,4 +45,5 @@ a:hover{text-decoration:underline}
   .intro p{margin-inline:auto}
   .tags{justify-content:center;margin-top:20px}
   .card{text-align:left;padding:30px 24px}
+  .document{max-width:760px}
 }

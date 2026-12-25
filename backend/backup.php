@@ -53,6 +53,7 @@ function writeBackup(PDO $db, string $path): void {
 if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__) {
     if (($argv[1] ?? '') === '--restore') {
         if (!is_file($argv[2] ?? '')) { echo 'Backup file not found.' . PHP_EOL; exit(1); }
+        define('CHANGES_TABLES', true); // see db()
         if (db()->query('SHOW TABLES')->fetchColumn()) { echo 'This database already has tables. Restore into an empty one, so nothing is overwritten.' . PHP_EOL; exit(1); }
         runSqlFile(db(), $argv[2]);
         echo 'Restored ' . basename($argv[2]) . PHP_EOL;

@@ -26,6 +26,8 @@ function recordName(string $kind, array $data): string { $tag = tagOf($kind, $da
 function nameColumn(string $list): string { return $list === 'employees' ? 'full_name' : 'name'; }
 // The name as shown. Employees with a number get it added, for example: Ana Santos (E-012).
 function labelSql(string $list): string { return $list === 'employees' ? "CONCAT(full_name,COALESCE(CONCAT(' (',employee_code,')'),''))" : 'name'; }
+// Whether a name is offered in forms. People who left are not.
+function shownSql(string $list): string { return $list === 'employees' ? '(is_active=1 AND left_on IS NULL)' : 'is_active'; }
 
 function loadRecords(PDO $db, string $kind, string $where, array $values = []): array {
     $select = [];
@@ -57,14 +59,14 @@ function findRecord(PDO $db, string $kind, int $id, bool $deleted = false): ?arr
 
 // Names to suggest while typing.
 function listNames(PDO $db, string $list): array {
-    return $db->query('SELECT ' . labelSql($list) . " FROM $list WHERE is_active=1 ORDER BY " . nameColumn($list))->fetchAll(PDO::FETCH_COLUMN);
+    return $db->query('SELECT ' . labelSql($list) . " FROM $list WHERE " . shownSql($list) . ' ORDER BY ' . nameColumn($list))->fetchAll(PDO::FETCH_COLUMN);
 }
 // The id behind a typed name. A new name is added to its list.
 function listId(PDO $db, string $list, string $name): int {
     $column = nameColumn($list);
     $find = function (string $what) use ($db, $list, $name): array {
         // Capital letters never matter. For people, accents do: Pena and Peña are different names.
-        $q = $db->prepare("SELECT id,is_active FROM $list WHERE " . ($list === 'employees' ? "LOWER($what) COLLATE utf8mb4_bin=LOWER(?)" : "$what=?"));
+        $q = $db->prepare("SELECT id," . shownSql($list) . ' AS is_active,' . ($list === 'employees' ? 'left_on' : 'NULL') . " AS left_on FROM $list WHERE " . ($list === 'employees' ? "LOWER($what) COLLATE utf8mb4_bin=LOWER(?)" : "$what=?"));
         $q->execute([$name]);
         return $q->fetchAll(PDO::FETCH_ASSOC);
     };
@@ -73,7 +75,7 @@ function listId(PDO $db, string $list, string $name): int {
     if (!$found && $list === 'employees' && preg_match('/\([^()]*\)$/', $name)) throw new Exception("No employee matches \"$name\". Choose one from the suggestions, or ask an admin to add them under Settings, Lists.");
     if (!$found) return insertRow($db, $list, [$column => $name]);
     $shown = array_values(array_filter($found, fn($row) => $row['is_active']));
-    if (!$shown) throw new Exception("\"$name\" is hidden. Choose another name, or ask an admin to show it again under Settings, Lists.");
+    if (!$shown) throw new Exception("\"$name\" is hidden. Choose another name, or ask " . ($found[0]['left_on'] ? 'a super administrator to show it again.' : 'an admin to show it again under Settings, Lists.'));
     if (count($shown) > 1) throw new Exception("More than one employee is named $name. Choose one from the suggestions, with the employee number.");
     return $shown[0]['id'];
 }

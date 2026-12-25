@@ -53,7 +53,15 @@ If you used the older SQLite version, copy its data into the new, still empty da
 C:\php84\php.exe backend\import-prototype.php database\prototype.sqlite
 ```
 
-On cPanel, create the database and user under **MySQL Databases**, then run the same command in its Terminal. Without a terminal, import the files in `database/migrations/` in number order with phpMyAdmin. If the host does not allow triggers, skip `002_protect_logs.sql`.
+On cPanel, create the database and user under **MySQL Databases**, then run the same command in its Terminal. Without a terminal, import the files in `database/migrations/` in number order with phpMyAdmin. If the host does not allow triggers, skip the two files with `protect_logs` in their name. The setup command skips them by itself and says so.
+
+## People who left
+
+A super administrator records it under **Settings → People who left**: the last day, and whether the person resigned, went AWOL or was terminated. The page lists the assets to get back. Nobody else can see the reason, and it is never exported or written to history. If the person also signs in, deactivate their account under **Settings → Accounts**.
+
+One year later the page offers **Remove person**. The name becomes "Removed person" in the list, in history and in notes. If the name is one word, or part of another person's name, the app first shows the notes that contain it, and you tick the ones to change. You can also type nicknames and misspellings to look for. Do this before removing, not after: editing a note by hand writes the old text to history, which is locked. Names that were merged into this one are listed and removed too. A merge is recognised from asset history, or from the security log for one year. A deactivated account gets the same button after a year. Neither can be undone. The app does not know which license seats a person used, so check those yourself.
+
+The privacy notice is at `/privacy.php`, linked from the sign-in page and **Settings → My account**. Set `privacy_contact` in `config.php` to show who people should ask. Have someone who knows the Data Privacy Act check the notice before you use real names.
 
 ## Run locally
 
@@ -103,8 +111,8 @@ This checks sign-in, roles, accounts, passwords, saving, stock, exports, and del
 ```text
 public/            The only folder the web server serves: pages, exports, CSS and JavaScript
 frontend/          Page templates (pages/), shared parts, the menu and top bar, and the login background
-backend/           Reading records (records.php), checking and saving changes (changes.php), To do rules (todo.php), backup, demo data and import
-docs/              Database guide and design
+backend/           Reading records (records.php), checking and saving changes (changes.php), To do rules (todo.php), people who left (people.php), backup, demo data and import
+docs/              Going live, database guide and design
 authentication/    Session and permission checks
 database/          Database connection, setup command and numbered migrations
 tests/             Automated tests
@@ -120,4 +128,4 @@ This is an experimental prototype. It does not yet provide email-based password 
 
 Always point the web server at `public/`, never at the project folder, or the database password, backups and Git history can be downloaded. PHP's built-in server ignores the supplied `.htaccess` files. Bind the local server to `127.0.0.1`, do not expose it to a network, and do not enter sensitive information.
 
-Before going live: use HTTPS, keep a copy of the backups somewhere else, use a database user that can only reach this database, remove test accounts, and test on the hosting server first.
+Before going live, follow [Going live, updating and undoing](docs/deploy.md). It covers the upload, the database users, the checks on the server, backups on another device, alerts, and how to go back.

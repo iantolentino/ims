@@ -32,6 +32,7 @@ One person who can sign in, or a request for an account.
 | `session_version` | int unsigned | Yes | Goes up to sign the person out everywhere |  |
 | `reset_requested_at` | datetime | No | Set while a password reset is waiting |  |
 | `disabled_at` | datetime | No | When it was deactivated. Empty and not active means a pending request |  |
+| `removed_at` | datetime | No | When the name and username were replaced, a year or more after it was deactivated |  |
 | `created_at` | datetime | Yes | When it was added (UTC) |  |
 | `updated_at` | datetime | Yes | When it last changed (UTC), set by the database |  |
 
@@ -70,14 +71,17 @@ One security event: a sign-in, an account or list change, or an export.
 
 One person who can hold assets. Separate from `accounts`.
 
-**Written by:** `listId()` in `backend/records.php` when a new name is typed, and `backend/lists.php` (Settings, Lists).
+**Written by:** `listId()` in `backend/records.php` when a new name is typed, `backend/lists.php` (Settings, Lists) and `backend/people.php` (Settings, People who left).
 
 | Column | Type | Required | Meaning | Personal data |
 |---|---|---|---|---|
 | `id` | bigint unsigned | Yes | Row number |  |
 | `employee_code` | varchar(50) | No | Employee number. Required once two people share a name | Yes |
 | `full_name` | varchar(200) | Yes | Name. Capital letters do not matter, accents do | Yes |
-| `is_active` | boolean | Yes | 0 hides the name from forms |  |
+| `is_active` | boolean | Yes | 0 hides the name from forms. People with a `left_on` are hidden too |  |
+| `left_on` | date | No | Last day at the company. Set under Settings, People who left | Yes |
+| `left_reason` | varchar(20) | No | `Resigned`, `AWOL` or `Terminated`. Super administrators only | Yes, sensitive |
+| `removed_at` | datetime | No | When the name was replaced with "Removed person" |  |
 | `created_at` | datetime | Yes | When it was added (UTC) |  |
 | `updated_at` | datetime | Yes | When it last changed (UTC), set by the database |  |
 
@@ -283,7 +287,7 @@ One numbered file that has been run.
 
 **How long is data kept?** Failed sign-ins for 15 minutes, the security log for one year, backups for 14 days with one. Records and their history are kept for good.
 
-**Can a person's data be removed?** Partly. An employee can be renamed under Settings, Lists, but names already written in history text stay, because history is locked. Decide how to answer such requests before using real names.
+**Can a person's data be removed?** Yes, one year after they left (`left_on`) or after their account was deactivated. `backend/people.php` replaces the name with "Removed person" in the list, history and notes. Notes that may mean somebody else are shown first, to choose from. The row stays, because assets and history point at it. History is locked except for this (migration 004). The name stays in the security log for up to a year, and in the newest 14 backups until newer ones replace them. Restoring an older backup brings the name back, so remove it again.
 
 **How do I change a table?** Add the next numbered file in `database/migrations/`; never edit one that has run. Then run `php database/migrate.php` and update this guide. The tests fail if a column is missing here.
 
